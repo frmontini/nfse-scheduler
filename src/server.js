@@ -8,6 +8,16 @@ try {
   console.warn('Não foi possível carregar .env:', err.message);
 }
 
+// Sentry antes do express. Só liga com SENTRY definido; o modo strict mantém o padrão do Node
+// (promessa rejeitada sem tratamento derruba o processo e o Dokploy reinicia).
+const Sentry = require('@sentry/node');
+if (process.env.SENTRY) {
+  Sentry.init({
+    dsn: process.env.SENTRY,
+    integrations: [Sentry.onUnhandledRejectionIntegration({ mode: 'strict' })]
+  });
+}
+
 const crypto = require('node:crypto');
 const express = require('express');
 const {
@@ -286,6 +296,7 @@ app.use((err, req, res, next) => {
   console.error(err);
   const message = err?.message || 'Erro interno.';
   const sqliteConflict = /UNIQUE constraint/i.test(message);
+  if (!sqliteConflict) Sentry.captureException(err);
   res.status(sqliteConflict ? 409 : 500).json({ error: message });
 });
 

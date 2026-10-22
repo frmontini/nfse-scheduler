@@ -13,6 +13,7 @@ const {
 const { zonedParts, scheduledDay, competenceFor, defaultTimezone } = require('./utils');
 const { previewInvoice, issueInvoice, retrieveDocuments } = require('./emitter/national');
 const { sendInvoiceEmail } = require('./email');
+const Sentry = require('@sentry/node');
 
 let workerBusy = false;
 
@@ -121,6 +122,7 @@ async function processInvoice(invoiceId, { allowEmission = false } = {}) {
     }
     return getInvoice(invoice.id);
   } catch (err) {
+    Sentry.captureException(err, { tags: { invoice: invoice?.id } });
     invoice = getInvoice(invoice.id);
     if (invoice?.submitted_at) {
       updateInvoice(invoice.id, { status: 'REVIEW_REQUIRED', last_error: err.message });

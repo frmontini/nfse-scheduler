@@ -1,4 +1,5 @@
 const cron = require('node-cron');
+const Sentry = require('@sentry/node');
 const { getSettings } = require('./db');
 const { zonedParts, defaultTimezone } = require('./utils');
 const { processDueAutomations } = require('./service');
@@ -33,6 +34,7 @@ function startScheduler() {
       if (result?.issued) console.log(`[scheduler] 1 nota processada, ${result.pending} na fila para o próximo ciclo.`);
     } catch (err) {
       console.error('[scheduler]', err);
+      Sentry.captureException(err);
     }
   });
   return task;
