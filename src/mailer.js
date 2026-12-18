@@ -105,6 +105,7 @@ async function brevoSend(message, config) {
     subject: message.subject,
     textContent: message.text
   };
+  if (message.html) payload.htmlContent = message.html;
   if (!payload.to.length) throw new Error('Nenhum destinatário válido para o envio.');
   const bcc = addressList(message.bcc);
   if (bcc.length) payload.bcc = bcc;
@@ -129,6 +130,7 @@ async function smtpSend(message, config) {
     bcc: message.bcc || undefined,
     subject: message.subject,
     text: message.text,
+    html: message.html || undefined,
     attachments: message.attachments || []
   });
   return {

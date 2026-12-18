@@ -75,6 +75,58 @@ function ibsCbsActive({ today, simulate = false }) {
   return Boolean(simulate) || String(today) >= IBS_CBS_INICIO;
 }
 
+// Erro do Playwright vem com "Call log" de dezenas de linhas e códigos de cor
+// do terminal. Para o alerta, interessa: qual ação, em qual campo, e por quê.
+const MOTIVO_PLAYWRIGHT = [
+  [/element is not enabled/i, 'o campo estava desabilitado'],
+  [/element is not visible|to be visible/i, 'o campo não estava visível'],
+  [/element is not editable|to be .*editable/i, 'o campo não aceitava edição'],
+  [/element is outside of the viewport/i, 'o campo estava fora da tela'],
+  [/intercepts pointer events/i, 'outro elemento (ex.: um aviso ou modal) estava por cima'],
+  [/resolved to 0 elements|waiting for (?:locator|getBy)/i, 'o campo não apareceu na página']
+];
+
+function summarizeAutomationError(message) {
+  const clean = String(message || '').replace(/\u001b\[[0-9;]*m/g, '').replace(/\[[0-9;]*m/g, '');
+  const [first, ...rest] = clean.split('\n');
+  const log = rest.join('\n');
+  if (!/Call log:/i.test(log)) return clean.trim();
+  const acao = first.match(/^(\w+\.\w+):/)?.[1];
+  const alvo = log.match(/waiting for ((?:locator|getBy\w+)\(.+?\))(?:\.first\(\))?\s*$/m)?.[1]
+    ?.replace(/^locator\((['"])(.+)\1\)$/, '$2');
+  // O motivo mais útil é o último que o Playwright registrou antes de desistir.
+  const linhas = log.split('\n').reverse();
+  let motivo = null;
+  for (const linha of linhas) {
+    const hit = MOTIVO_PLAYWRIGHT.find(([re]) => re.test(linha));
+    if (hit) { motivo = hit[1]; break; }
+  }
+  const tempo = first.match(/Timeout (\d+)ms/)?.[1];
+  const partes = [];
+  const campo = alvo ? (CAMPO_PORTAL[alvo] ? `${CAMPO_PORTAL[alvo]} (${alvo})` : alvo) : '';
+  partes.push(acao ? `${ACAO_PLAYWRIGHT[acao] || acao}${campo ? ` ${campo}` : ''}` : first.trim());
+  if (motivo) partes.push(motivo);
+  if (tempo) partes.push(`desistiu após ${Math.round(Number(tempo) / 1000)} s`);
+  return partes.join(' — ');
+}
+
+// Nome que o portal mostra na tela para os campos que o robô preenche direto.
+const CAMPO_PORTAL = {
+  '#DataCompetencia': 'a Data de Competência',
+  '#Tomador_Inscricao': 'o CPF/CNPJ do tomador',
+  '#ServicoPrestado_Descricao': 'a Descrição do serviço',
+  '#Valores_ValorServico': 'o Valor do serviço',
+  '#btnProsseguir': 'o botão Emitir NFS-e'
+};
+
+const ACAO_PLAYWRIGHT = {
+  'page.fill': 'preencher', 'locator.fill': 'preencher',
+  'page.click': 'clicar em', 'locator.click': 'clicar em',
+  'page.selectOption': 'escolher opção em', 'locator.selectOption': 'escolher opção em',
+  'page.waitForSelector': 'esperar', 'locator.waitFor': 'esperar',
+  'page.goto': 'abrir a página'
+};
+
 function formatDateTimePtBr(value = new Date(), timeZone = defaultTimezone()) {
   const date = value instanceof Date ? value : new Date(value);
   return new Intl.DateTimeFormat('pt-BR', {
@@ -153,6 +205,7 @@ module.exports = {
   competenceParts,
   todayPtBr,
   todayIso,
+  summarizeAutomationError,
   IBS_CBS_INICIO,
   ibsCbsActive,
   formatDateTimePtBr,

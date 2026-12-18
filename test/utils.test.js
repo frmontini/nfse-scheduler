@@ -102,3 +102,18 @@ test('IBS/CBS entra sozinho de 01/01/2027 em diante', () => {
   assert.equal(todayIso('America/Sao_Paulo', new Date('2027-01-01T02:30:00Z')), '2026-12-31');
   assert.equal(todayIso('America/Sao_Paulo', new Date('2027-01-01T03:00:00Z')), '2027-01-01');
 });
+
+test('erro do Playwright vira uma linha: ação, campo e motivo', () => {
+  const { summarizeAutomationError } = require('../src/utils');
+  const bruto = [
+    'page.fill: Timeout 30000ms exceeded.',
+    'Call log:',
+    "\u001b[2m  - waiting for locator('#Tomador_Inscricao')\u001b[22m",
+    '\u001b[2m    - locator resolved to <input disabled id="Tomador_Inscricao">\u001b[22m',
+    '\u001b[2m    - element is not enabled\u001b[22m',
+    '\u001b[2m  - retrying fill action\u001b[22m'
+  ].join('\n');
+  assert.equal(summarizeAutomationError(bruto), 'preencher o CPF/CNPJ do tomador (#Tomador_Inscricao) — o campo estava desabilitado — desistiu após 30 s');
+  // Mensagem que não é do Playwright passa intacta.
+  assert.equal(summarizeAutomationError('Etapa Serviço: Campo obrigatório'), 'Etapa Serviço: Campo obrigatório');
+});

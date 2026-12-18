@@ -3,6 +3,7 @@ const path = require('node:path');
 const { DATA_DIR, getSettings, getInvoice, updateInvoice, addInvoiceEvent, listInvoiceEvents } = require('./db');
 const { renderTemplate, parseEmailList, formatDateTimePtBr, formatBrlFromCents, competenceParts } = require('./utils');
 const { sendMail, verifyMailer, senderAddress, mailProvider, sendTestEmail } = require('./mailer');
+const { signResource } = require('./session');
 
 async function testMailer() {
   return verifyMailer();
@@ -168,7 +169,18 @@ function recentlyAlerted(invoiceId, message, now = Date.now()) {
   return details.message === message && now - Date.parse(last.created_at) < ALERT_REPEAT_MS;
 }
 
-function failureMessage({ status, invoice, error, hasEvidence, test = false }) {
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Separa o "(o que estava na tela: /api/debug/x.png)" do texto do erro: no
+// e-mail ele vira a imagem, não um caminho que só abre logado no painel.
+function splitEvidence(error) {
+  const text = String(error || '');
+  return text.replace(/\s*\(o que estava na tela: \/api\/debug\/[\w.-]+\.png\)\s*$/, '').trim();
+}
+
+function failureMessage({ status, invoice, error, hasEvidence, imageUrl = null, test = false }) {
   const text = FAILURE_TEXT[status] || { title: 'teve um problema', detail: '' };
   let competencia = invoice.competence;
   try {
@@ -176,32 +188,77 @@ function failureMessage({ status, invoice, error, hasEvidence, test = false }) {
     competencia = `${String(month).padStart(2, '0')}/${year}`;
   } catch {}
   const cliente = invoice.client_name || 'cliente';
+  const erro = splitEvidence(error);
+  const dados = [
+    ['Automação', invoice.automation_name || invoice.automation_id || '—'],
+    ['Cliente', `${cliente}${invoice.client_document ? ` (${invoice.client_document})` : ''}`],
+    ['Valor', invoice.value_cents != null ? formatBrlFromCents(invoice.value_cents) : '—'],
+    ['Situação no painel', status],
+    ['Quando', formatDateTimePtBr(new Date())]
+  ];
+  const aviso = test ? 'TESTE — este é um exemplo do alerta de falha; nenhuma nota teve problema. Pode ignorar.' : '';
+  const rodape = 'Mensagem automática do NFS-e Auto Panel. O mesmo erro nesta nota só é avisado de novo depois de 24 horas.';
   const body = [
-    test ? 'TESTE — este é um exemplo do alerta de falha; nenhuma nota teve problema. Pode ignorar.\n' : '',
+    aviso ? `${aviso}\n` : '',
     `A NFS-e de ${competencia} para ${cliente} ${text.title}.`,
     '',
     text.detail,
     '',
-    `Automação: ${invoice.automation_name || invoice.automation_id || '—'}`,
-    `Cliente: ${cliente}${invoice.client_document ? ` (${invoice.client_document})` : ''}`,
-    `Valor: ${invoice.value_cents != null ? formatBrlFromCents(invoice.value_cents) : '—'}`,
-    `Situação no painel: ${status}`,
-    `Quando: ${formatDateTimePtBr(new Date())}`,
+    ...dados.map(([k, v]) => `${k}: ${v}`),
     '',
-    'Erro:',
-    error,
+    'Onde o robô parou:',
+    erro,
+    imageUrl ? `\nPrint da tela: ${imageUrl}` : '',
     hasEvidence ? '\nO print da tela no momento do erro vai em anexo.' : '',
     '',
-    'Mensagem automática do NFS-e Auto Panel. O mesmo erro nesta nota só é avisado de novo depois de 24 horas.'
+    rodape
   ].join('\n').replace(/^\n/, '');
+
+  const html = `<!doctype html><html><body style="margin:0;padding:16px;font-family:Arial,Helvetica,sans-serif;color:#1f2937;background:#f6f7f9">
+<div style="max-width:680px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:20px">
+${aviso ? `<p style="margin:0 0 12px;padding:8px 12px;background:#eef2ff;border-radius:6px;font-size:13px">${escapeHtml(aviso)}</p>` : ''}
+<h2 style="margin:0 0 8px;font-size:18px;color:#b42318">A NFS-e de ${escapeHtml(competencia)} para ${escapeHtml(cliente)} ${escapeHtml(text.title)}.</h2>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.5">${escapeHtml(text.detail)}</p>
+<table style="border-collapse:collapse;font-size:14px;margin-bottom:16px">${dados.map(([k, v]) => `<tr><td style="padding:2px 12px 2px 0;color:#6b7280">${escapeHtml(k)}</td><td style="padding:2px 0">${escapeHtml(v)}</td></tr>`).join('')}</table>
+<p style="margin:0 0 4px;font-size:13px;color:#6b7280">Onde o robô parou</p>
+<p style="margin:0 0 16px;padding:10px 12px;background:#fef3f2;border-left:3px solid #b42318;font-family:Consolas,Menlo,monospace;font-size:13px;white-space:pre-wrap">${escapeHtml(erro)}</p>
+${imageUrl ? `<p style="margin:0 0 4px;font-size:13px;color:#6b7280">O que estava na tela</p>
+<a href="${escapeHtml(imageUrl)}"><img src="${escapeHtml(imageUrl)}" alt="Print da tela no momento do erro" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:1px solid #e5e7eb;border-radius:4px"></a>
+<p style="margin:4px 0 16px;font-size:12px;color:#6b7280">Clique na imagem para abrir em tamanho real (link válido por 30 dias).</p>` : ''}
+<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">${escapeHtml(rodape)}</p>
+</div></body></html>`;
+
   return {
     subject: `${test ? '[TESTE] ' : ''}[NFS-e] ${cliente} ${competencia}: ${text.title}`,
-    text: body
+    text: body,
+    html
   };
+}
+
+// Link público assinado para o print, quando se sabe o endereço do painel.
+function evidenceImageUrl(attachments, settings) {
+  const file = attachments[0]?.filename;
+  const base = String(process.env.PUBLIC_URL || settings.panel?.publicUrl || '').replace(/\/+$/, '');
+  if (!file || !base) return null;
+  const { e, s } = signResource(file);
+  return `${base}/alerta/${encodeURIComponent(file)}?e=${e}&s=${encodeURIComponent(s)}`;
 }
 
 // Botão "Testar alerta de falha": mesmo formato do alerta real, para os
 // mesmos destinatários, sem depender de uma nota quebrar.
+// O print mais recente de erro (ou, na falta, de prévia) serve de exemplo.
+function latestDebugImage() {
+  try {
+    const dir = path.join(DATA_DIR, 'debug');
+    const files = fs.readdirSync(dir).filter((f) => /^(erro|preview)-[\w.-]+\.png$/.test(f));
+    files.sort((a, b) => fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs);
+    const erro = files.find((f) => f.startsWith('erro-')) || files[0];
+    return erro ? [{ filename: erro, path: path.join(dir, erro) }] : [];
+  } catch {
+    return [];
+  }
+}
+
 async function sendTestAlert() {
   const settings = getSettings();
   const recipients = noticeRecipients(settings);
@@ -209,19 +266,22 @@ async function sendTestAlert() {
   const now = new Date();
   const competence = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const invoice = { competence, client_name: 'Cliente Exemplo', automation_name: 'Automação de exemplo', value_cents: 29700 };
+  const attachments = latestDebugImage();
+  const imageUrl = evidenceImageUrl(attachments, settings);
   await sendMail({
     from: senderAddress(),
     to: recipients.join(', '),
     ...failureMessage({
       status: 'ERROR_BEFORE_SUBMIT',
       invoice,
-      error: 'Etapa Pessoas: Campo obrigatório (exemplo do que aparece quando o portal muda um campo).',
-      hasEvidence: false,
+      error: 'Etapa Pessoas: preencher o CPF/CNPJ do tomador (#Tomador_Inscricao) — o campo estava desabilitado — desistiu após 30 s',
+      hasEvidence: attachments.length > 0,
+      imageUrl,
       test: true
     }),
-    attachments: []
+    attachments
   });
-  return { ok: true, recipients, enabled: alertEnabled(settings) };
+  return { ok: true, recipients, enabled: alertEnabled(settings), image: Boolean(imageUrl) };
 }
 
 // Nunca lança: um alerta que falha não pode derrubar o ciclo que o chamou.
@@ -240,7 +300,7 @@ async function sendFailureAlert(invoiceId, { status, message }) {
     const info = await sendMail({
       from: senderAddress(),
       to: recipients.join(', '),
-      ...failureMessage({ status, invoice, error, hasEvidence: attachments.length > 0 }),
+      ...failureMessage({ status, invoice, error, hasEvidence: attachments.length > 0, imageUrl: evidenceImageUrl(attachments, settings) }),
       attachments
     });
     addInvoiceEvent(invoiceId, 'ALERT_SENT', `Alerta de falha enviado para ${recipients.join(', ')}.`, { message: error, status, messageId: info.messageId });

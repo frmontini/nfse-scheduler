@@ -14,7 +14,7 @@ const {
   screenshot,
   formatPortalMoney
 } = require('./dom');
-const { moneyFromCents, todayPtBr, todayIso, ibsCbsActive, renderTemplate, searchTermFor } = require('../utils');
+const { moneyFromCents, todayPtBr, todayIso, ibsCbsActive, renderTemplate, searchTermFor, summarizeAutomationError } = require('../utils');
 const { discoverMetadata, archiveDocuments } = require('./documents');
 
 // Trechos que identificam cada opção de SimplesNacional.RegimeApuracaoTributosSN
@@ -382,18 +382,25 @@ async function openFilledReview({ automation, invoice, captureSteps = false, sim
       fs.writeFileSync(path.join(DATA_DIR, 'debug', `etapa-${stamp}-${step}.html`), await page.content());
     } catch {}
   };
+  // Etapa em andamento: entra no erro, para o alerta dizer onde o robô parou.
+  let etapa = 'Login no portal';
   try {
     await login(page);
+    etapa = 'Etapa Pessoas';
     await fillPeople(page, data);
     await capture('servico');
+    etapa = 'Etapa Serviço';
     await fillService(page, data);
     await capture('valores');
+    etapa = 'Etapa Valores';
     await fillTax(page, data);
     await capture('revisao');
     return { browser, context, page, data };
   } catch (err) {
     const evidence = await captureFailure(page, `automacao-${automation.id}`).catch(() => null);
     await browser.close().catch(() => {});
+    const resumo = summarizeAutomationError(err.message);
+    err.message = resumo.startsWith(etapa) ? resumo : `${etapa}: ${resumo}`;
     if (evidence) err.message = `${err.message} (o que estava na tela: /api/debug/${evidence})`;
     throw err;
   }

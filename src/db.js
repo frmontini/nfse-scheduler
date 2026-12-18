@@ -73,6 +73,11 @@ const DEFAULT_SETTINGS = {
     approxState: 0,
     approxMunicipal: 0
   },
+  // Endereço público do painel, aprendido do próprio acesso logado (ou
+  // PUBLIC_URL no .env). Serve para o e-mail de alerta mostrar o print.
+  panel: {
+    publicUrl: ''
+  },
   scheduler: {
     enabled: false,
     emissionEnabled: false,

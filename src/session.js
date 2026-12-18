@@ -127,7 +127,23 @@ function guard(req, res, next) {
   return res.redirect(`/login?next=${encodeURIComponent(req.originalUrl || '/')}`);
 }
 
+// Link público e temporário para um arquivo (o print do erro dentro do
+// e-mail de alerta): quem não tem a assinatura recebe 404.
+const RESOURCE_TTL_MS = 30 * 24 * 3600 * 1000;
+
+function signResource(name, now = Date.now()) {
+  const exp = now + RESOURCE_TTL_MS;
+  return { e: String(exp), s: sign(`res:${name}:${exp}`) };
+}
+
+function verifyResource(name, exp, sig, now = Date.now()) {
+  if (!exp || !sig || Number(exp) < now) return false;
+  return safeEqual(String(sig), sign(`res:${name}:${exp}`));
+}
+
 module.exports = {
+  signResource,
+  verifyResource,
   COOKIE_NAME,
   MAX_AGE_SECONDS,
   authRequired,

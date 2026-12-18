@@ -5,6 +5,12 @@ const Module = require('node:module');
 process.env.SMTP_HOST = 'smtp.exemplo.com';
 process.env.SMTP_FROM = 'financeiro@exemplo.com';
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'nfse-alerta-'));
+fs.mkdirSync(path.join(TMP, 'debug'));
+
 const scenario = { settings: null, invoice: null, events: [], sent: [], sendResult: null };
 
 const fakeDb = {
@@ -16,7 +22,7 @@ const fakeDb = {
   listInvoiceEvents: () => [...scenario.events].reverse().map((e) => ({
     type: e.type, message: e.message, details_json: e.details ? JSON.stringify(e.details) : null, created_at: e.at
   })),
-  DATA_DIR: '/nao-existe'
+  DATA_DIR: TMP
 };
 const fakeMailer = {
   mailProvider: () => 'smtp',
@@ -168,4 +174,34 @@ test('alerta desligado não manda nada, e falha do alerta não lança', async ()
   const r = await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'x' });
   assert.equal(r.ok, false);
   assert.equal(scenario.events.at(-1).type, 'ALERT_ERROR');
+});
+
+test('com print e endereço do painel, o alerta mostra a imagem no corpo e anexa o original', async () => {
+  setup();
+  scenario.settings.panel = { publicUrl: 'https://painel.exemplo.com' };
+  fs.writeFileSync(path.join(TMP, 'debug', 'erro-automacao-1-99.png'), 'png');
+  const erro = 'Etapa Pessoas: preencher o CPF/CNPJ do tomador (#Tomador_Inscricao) — o campo estava desabilitado (o que estava na tela: /api/debug/erro-automacao-1-99.png)';
+  await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: erro });
+  const msg = scenario.sent[0];
+  assert.equal(msg.attachments.length, 1);
+  assert.equal(msg.attachments[0].filename, 'erro-automacao-1-99.png');
+  const src = msg.html.match(/<img src="([^"]+)"/)?.[1].replace(/&amp;/g, '&');
+  assert.match(src, /^https:\/\/painel\.exemplo\.com\/alerta\/erro-automacao-1-99\.png\?e=\d+&s=/);
+  // O caminho interno do painel some do texto; o resumo do erro fica.
+  assert.doesNotMatch(msg.html, /\/api\/debug\//);
+  assert.match(msg.html, /o campo estava desabilitado/);
+  assert.match(msg.text, /Onde o robô parou:\npreencher|Etapa Pessoas: preencher/);
+
+  const session = require('../src/session');
+  const url = new URL(src);
+  assert.equal(session.verifyResource('erro-automacao-1-99.png', url.searchParams.get('e'), url.searchParams.get('s')), true);
+  assert.equal(session.verifyResource('erro-automacao-1-98.png', url.searchParams.get('e'), url.searchParams.get('s')), false);
+});
+
+test('sem endereço do painel, o alerta segue só com o anexo', async () => {
+  setup();
+  fs.writeFileSync(path.join(TMP, 'debug', 'erro-automacao-1-100.png'), 'png');
+  await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'x (o que estava na tela: /api/debug/erro-automacao-1-100.png)' });
+  assert.doesNotMatch(scenario.sent[0].html, /<img/);
+  assert.equal(scenario.sent[0].attachments.length, 1);
 });
