@@ -102,12 +102,11 @@
             </details>
             <div class="subcard">
               <div class="subcard-head"><h3>IBS/CBS</h3><span class="badge neutral" id="ibsCbsState">—</span></div>
-              <div class="toggle-grid cols-3">
-                <label class="toggle"><input type="checkbox" name="portal.fillIbsCbs"><span></span>Preencher informações de IBS/CBS</label>
+              <div class="toggle-grid cols-2">
                 <label class="toggle"><input type="checkbox" name="portal.governmentPurchase"><span></span>É compra governamental</label>
                 <label class="toggle"><input type="checkbox" name="portal.recipientIsBuyer"><span></span>Destinatário é o próprio adquirente</label>
               </div>
-              <div class="form-grid cols-2" id="ibsCbsFields" hidden>
+              <div class="form-grid cols-2" id="ibsCbsFields">
               <label>Tipo de operação (IBS/CBS)<select name="portal.ibsCbsTipoOperacao">
                 <option value="1">1 - Fornecimento com pagamento posterior</option>
                 <option value="2">2 - Recebimento do pagamento com fornecimento já realizado</option>
@@ -168,7 +167,7 @@
               <label>Código de Classificação Tributária do IBS/CBS<input name="portal.ibsCbsClassTrib" placeholder="Ex.: 000001"><small>O portal filtra as opções pelo CST acima — <code>000001</code> é "situações tributadas integralmente". Confirme com seu contador.</small></label>
               </div>
             </div>
-            <div class="notice warning"><strong>IBS/CBS:</strong> desligado responde <strong>Não</strong> à pergunta do portal, que é o correto até a sua data de obrigatoriedade — Grupo 1 em 01/10/2026, Grupo 2 em 01/12/2026 e <strong>Simples Nacional em 01/01/2027</strong>. Ligado, a automação responde Sim e preenche as duas perguntas que o portal passa a exigir (compra governamental e destinatário/adquirente). Nesta fase o bloco é informativo, com alíquota-teste de 1% (0,1% IBS + 0,9% CBS), e a ausência não gera rejeição nem multa. <strong>Rode uma Prévia depois de ligar</strong>: o fluxo com IBS/CBS abre blocos extras na etapa Serviço que ainda não foram validados ponta a ponta.</div>
+            <div class="notice warning"><strong>IBS/CBS é automático pela data:</strong> notas emitidas até 31/12/2026 respondem <strong>Não</strong> à pergunta do portal; a partir de <strong>01/01/2027</strong> (obrigatório para o Simples Nacional) a automação responde Sim e preenche os códigos abaixo, definidos pelo contador. Antes da virada, use <em>Prévia c/ IBS/CBS</em> nas automações para ver o fluxo de 2027 sem emitir.</div>
           </div>
 
           <div class="card">

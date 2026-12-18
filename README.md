@@ -86,7 +86,7 @@ Duas garantias: **nada é salvo automaticamente** (o botão preenche o formulár
 
 ## IBS/CBS
 
-Existe um interruptor em *Empresa e tributos → Serviço*. Desligado (padrão), a automação responde **Não** à pergunta do portal. O calendário de obrigatoriedade:
+**É automático pela data de emissão** (no fuso do `TZ`): até 31/12/2026 a automação responde **Não** à pergunta do portal; de **01/01/2027** em diante responde **Sim** e preenche. Não há interruptor — a data está em `IBS_CBS_INICIO` (`src/utils.js`). O calendário de obrigatoriedade:
 
 | Segmento | A partir de |
 | --- | --- |
@@ -98,13 +98,31 @@ Existe um interruptor em *Empresa e tributos → Serviço*. Desligado (padrão),
 
 Nesta fase o preenchimento é informativo, com alíquota-teste de 1% (0,1% de IBS e 0,9% de CBS), e a ausência dos campos não gera rejeição nem multa automática. Para optante do Simples o prazo é **01/01/2027**.
 
-O modo foi mapeado contra o portal e validado por Prévia. Ligá-lo muda o fluxo em três pontos:
+### Testar antes da virada
 
-1. **Etapa Pessoas** ganha duas perguntas obrigatórias — `EhCompraGovernamental` e `DestinatarioEhOAdquirente`, ambas configuráveis. Elas só podem ser respondidas **depois** do lookup do CNPJ do tomador: o portal desabilita o formulário enquanto busca e descarta marcações feitas antes.
-2. **Etapa Serviço** passa a exigir `ServicoPrestado.CodigoTpOper` (tipo de operação) e `ServicoPrestado.CodigoIndOp` (código indicador da operação).
-3. **Etapa Valores** passa a exigir `ValorTributos.CodigoSituacaoTributaria` (CST do IBS/CBS) e `ValorTributos.CodigoClassificacaoTributaria`, cujas opções o portal filtra pelo CST escolhido.
+Enquanto 2027 não chega, cada automação tem o botão **Prévia c/ IBS/CBS**, que simula o fluxo novo até a revisão, sem emitir, e mostra o município de incidência que o portal deduziu.
 
-Os três últimos são **decisão fiscal, não configuração de software**: definem local de incidência e enquadramento. O projeto não escolhe nenhum por você — com o modo ligado e algum deles vazio, a emissão para antes de abrir o navegador, dizendo qual falta. Na Prévia de validação, o portal calculou IBS de R$ 0,18 e CBS de R$ 1,65 sobre base de R$ 183,15, com as alíquotas de teste.
+### O que o fluxo preenche (portal v1.8.0, conferido por Prévia em 18/12/2026)
+
+1. **Etapa Pessoas**, nesta ordem — o portal exige: Data de Competência → `PreencherInfoIBSCBS` → `TipoEmitente` ("Você irá emitir esta NFS-e como?", sempre **Prestador/Fornecedor**) → resto. A data libera as perguntas seguintes; mudar a data ou o IBS/CBS depois de preencher algo abre um "os dados serão perdidos" que zera a etapa. Com IBS/CBS ligado, `EhCompraGovernamental` e `DestinatarioEhOAdquirente` são respondidas **depois** do lookup do CNPJ do tomador.
+2. **Etapa Serviço**: NBS (`ServicoPrestado_CodigoNBS`), `ServicoPrestado_CodigoSituacaoTributaria` (CST), `ServicoPrestado_CodigoClassificacaoTributaria` (cClassTrib, filtrado pelo CST) e `ServicoPrestado_CodigoIndOp` (indicador da operação, que define o município de incidência). Na v1.8 o CST e o cClassTrib saíram da etapa Valores; o código ainda tenta os seletores antigos (`ValorTributos_…`) se o portal voltar atrás. O tipo de operação (`CodigoTpOper`) só é preenchido quando o portal o mostra.
+3. **Etapa Valores**: "Será aplicado algum tipo de ajuste à base de cálculo do ISSQN e/ou IBS/CBS?" (`ISSQN.HaAjusteValorBC`) = **Não**; o ajuste de comércio exterior fica vazio.
+
+Indicador, CST e cClassTrib são **decisão fiscal**: os padrões abaixo foram definidos pelo contador para este prestador e entram também em bancos antigos que tinham esses campos vazios. Para outro enquadramento, troque em *Empresa e tributos → Serviço*. Se algum ficar vazio com o IBS/CBS em vigor, a emissão para antes de abrir o navegador, dizendo qual falta.
+
+Configuração definida pelo contador para este prestador (assistência técnica em computadores, Simples Nacional):
+
+| Campo | Valor |
+| --- | --- |
+| NBS | 120012000 — manutenção e reparação de computadores e periféricos |
+| CST | 000 — tributação integral |
+| cClassTrib | 000001 — situações tributadas integralmente pelo IBS e CBS |
+| Indicador da operação | 050101 — serviço sobre bem móvel material, no estabelecimento do fornecedor |
+| Destinatário é o adquirente | Sim |
+| Ajuste da base de cálculo | Não |
+| Município de incidência | Neves Paulista/SP (deduzido pelo portal a partir do 050101) |
+
+Na Prévia de 18/12/2026, com as alíquotas-teste, o portal calculou IBS de R$ 0,18 e CBS de R$ 1,65 sobre base de R$ 183,15 — informativo, não altera o valor líquido.
 
 ## Município e Código de Tributação: por que existem dois campos
 

@@ -139,12 +139,22 @@ function syncApproxFields() {
   $('#approxModeField').classList.toggle('span-2', !detalhado);
 }
 
+function hojeIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Mesma data do servidor (utils.IBS_CBS_INICIO): antes dela o fluxo responde Não.
+const IBS_CBS_INICIO = '2027-01-01';
+function ibsCbsAgendado() {
+  return hojeIso() < IBS_CBS_INICIO;
+}
+
 function syncIbsCbsFields() {
-  const ligado = $('#settingsForm [name="portal.fillIbsCbs"]').checked;
-  $('#ibsCbsFields').hidden = !ligado;
   const badge = $('#ibsCbsState');
-  badge.textContent = ligado ? 'Ligado' : 'Desligado até 01/01/2027 (Simples)';
-  badge.className = `badge ${ligado ? 'warn' : 'neutral'}`;
+  const agendado = ibsCbsAgendado();
+  badge.textContent = agendado ? 'Entra em 01/01/2027' : 'Ativo';
+  badge.className = `badge ${agendado ? 'info' : 'warn'}`;
 }
 
 function renderMailStatus() {
@@ -238,7 +248,7 @@ function automationCard(a) {
     <div><div class="automation-title"><h3>${esc(a.name)}</h3>${a.enabled ? '<span class="badge ok">Ativa</span>' : '<span class="badge neutral">Pausada</span>'}</div>
       <div class="automation-meta"><span>Todo dia ${a.day_of_month}</span>${a.start_date ? `<span>a partir de ${esc(a.start_date.split('-').reverse().join('/'))}</span>` : ''}<span>${money(a.value_cents)}</span>${a.discount_incond_cents ? `<span class="tag-discount">Desc. incond. ${money(a.discount_incond_cents)}</span>` : ''}${a.discount_cond_cents ? `<span class="tag-discount">Desc. cond. ${money(a.discount_cond_cents)}</span>` : ''}${a.email_enabled ? '<span>E-mail</span>' : ''}</div>
     </div>
-    <div class="actions"><button class="btn secondary small" onclick="previewAutomationAction(${a.id},this)">Prévia</button><button class="btn secondary small" onclick="editAutomation(${a.id})">Editar</button><button class="btn secondary small" onclick="duplicateAutomation(${a.id})">Duplicar</button><button class="btn secondary small" onclick="toggleAutomation(${a.id},${!a.enabled})">${a.enabled ? 'Pausar' : 'Ativar'}</button><button class="btn danger small" onclick="emitNow(${a.id},this)">Emitir agora</button></div>
+    <div class="actions"><button class="btn secondary small" onclick="previewAutomationAction(${a.id},this)">Prévia</button>${ibsCbsAgendado() ? `<button class="btn secondary small" title="Simula o preenchimento de IBS/CBS antes da data de início, sem emitir" onclick="previewAutomationAction(${a.id},this,true)">Prévia c/ IBS/CBS</button>` : ''}<button class="btn secondary small" onclick="editAutomation(${a.id})">Editar</button><button class="btn secondary small" onclick="duplicateAutomation(${a.id})">Duplicar</button><button class="btn secondary small" onclick="toggleAutomation(${a.id},${!a.enabled})">${a.enabled ? 'Pausar' : 'Ativar'}</button><button class="btn danger small" onclick="emitNow(${a.id},this)">Emitir agora</button></div>
   </div>`;
 }
 
@@ -384,12 +394,13 @@ window.newAutomationFor = function(clientId) {
 function openNewAutomation(){ const f=$('#automationForm'); f.reset(); f.id.value=''; $('#automationImportResult').hidden=true; f.startDate.value=proximaData(new Date().getDate()); f.discountIncond.value='0'; f.discountCond.value='0'; f.enabled.checked=true; f.emailEnabled.checked=true; $('#automationDialogTitle').textContent='Nova automação'; $('#automationDialog').showModal(); }
 
 window.toggleAutomation=async(id,enabled)=>{try{await api(`/api/automations/${id}/toggle`,{method:'POST',body:JSON.stringify({enabled})});toast(enabled?'Automação ativada.':'Automação pausada.');await refreshAll();}catch(e){toast(e.message,true)}};
-window.previewAutomationAction=async(id,botao)=>{
+window.previewAutomationAction=async(id,botao,simulateIbsCbs=false)=>{
   try{
     toast('Abrindo o portal e preenchendo a Emissão Completa até a revisão... isso leva alguns segundos.',false,true);
-    const r=await comCarregando(botao,'Preenchendo...',()=>api(`/api/automations/${id}/preview`,{method:'POST',body:'{}'}));
-    toast('Prévia concluída sem emitir. Confira os campos antes de liberar a emissão real.');
-    window.openImage(r.screenshotUrl,'Prévia da NFS-e (não emitida)');
+    const r=await comCarregando(botao,'Preenchendo...',()=>api(`/api/automations/${id}/preview`,{method:'POST',body:JSON.stringify({simulateIbsCbs})}));
+    const incid=r.ibsCbs?` Município de incidência do IBS/CBS: ${r.ibsCbs.municipioIncidencia||'não informado pelo portal'}.`:'';
+    toast(`Prévia concluída sem emitir.${incid} Confira os campos antes de liberar a emissão real.`);
+    window.openImage(r.screenshotUrl,simulateIbsCbs?'Prévia com IBS/CBS (não emitida)':'Prévia da NFS-e (não emitida)');
   }catch(e){toast(e.message,true);showErrorEvidence(e.message);}
 };
 window.emitNow=async(id,botao)=>{
@@ -569,7 +580,6 @@ async function saveSettingsFrom(form, message) {
 }
 $('#settingsForm').addEventListener('submit',async(e)=>{e.preventDefault();try{await saveSettingsFrom(e.currentTarget,'Configurações salvas.');}catch(err){toast(err.message,true)}});
 $('#settingsForm [name="tax.approxMode"]').addEventListener('change',syncApproxFields);
-$('#settingsForm [name="portal.fillIbsCbs"]').addEventListener('change',syncIbsCbsFields);
 $('#alertsForm').addEventListener('submit',async(e)=>{e.preventDefault();try{await saveSettingsFrom(e.currentTarget,'Alertas salvos.');}catch(err){toast(err.message,true)}});
 $('#schedulerForm').addEventListener('submit',async(e)=>{e.preventDefault();try{await saveSettingsFrom(e.currentTarget,'Agendamento salvo.');$('#schedulerDialog').close();}catch(err){toast(err.message,true)}});
 

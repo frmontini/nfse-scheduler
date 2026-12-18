@@ -89,3 +89,16 @@ test('número da NFS-e sai da chave de acesso', () => {
   assert.equal(nfseNumberFromKey('123'), null, 'chave curta não vira número');
   assert.equal(nfseNumberFromKey(null), null);
 });
+
+test('IBS/CBS entra sozinho de 01/01/2027 em diante', () => {
+  const { ibsCbsActive, todayIso } = require('../src/utils');
+  assert.equal(ibsCbsActive({ today: '2026-12-18' }), false);
+  assert.equal(ibsCbsActive({ today: '2026-12-31' }), false);
+  assert.equal(ibsCbsActive({ today: '2027-01-01' }), true);
+  assert.equal(ibsCbsActive({ today: '2028-06-15' }), true);
+  // A prévia simula 2027 antes da hora.
+  assert.equal(ibsCbsActive({ today: '2026-12-18', simulate: true }), true);
+  // Virada do ano no fuso de São Paulo, não em UTC.
+  assert.equal(todayIso('America/Sao_Paulo', new Date('2027-01-01T02:30:00Z')), '2026-12-31');
+  assert.equal(todayIso('America/Sao_Paulo', new Date('2027-01-01T03:00:00Z')), '2027-01-01');
+});

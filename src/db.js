@@ -42,13 +42,16 @@ const DEFAULT_SETTINGS = {
     taxCodeSearch: '',
     taxCodeName: '',
     serviceDescription: 'Prestação de serviços referente a {MES}/{ANO}.',
-    fillIbsCbs: false,
+    // IBS/CBS entra sozinho em 01/01/2027 (ver ibsCbsActive em utils.js).
+    // Códigos definidos pelo contador em 12/2026 para assistência técnica em
+    // computadores: tributação integral, serviço sobre bem móvel no
+    // estabelecimento do fornecedor (incidência em Neves Paulista/SP).
     governmentPurchase: false,
     recipientIsBuyer: true,
     ibsCbsTipoOperacao: '5',
-    ibsCbsCodigoIndOp: '',
-    ibsCbsCst: '',
-    ibsCbsClassTrib: ''
+    ibsCbsCodigoIndOp: '050101',
+    ibsCbsCst: '000',
+    ibsCbsClassTrib: '000001'
   },
   tax: {
     simpleNational: true,
@@ -117,6 +120,11 @@ const DROPPED_EMAIL_FIELDS = ['provider', 'from', 'brevoApiKey', 'smtpHost', 'sm
 function stripTransportFields(settings) {
   if (settings?.email) {
     for (const field of DROPPED_EMAIL_FIELDS) delete settings.email[field];
+  }
+  // IBS/CBS passou a depender só da data; o interruptor antigo saiu.
+  if (settings?.portal) {
+    delete settings.portal.fillIbsCbs;
+    delete settings.portal.ibsCbsFrom;
   }
   // Fuso é do container (TZ no .env); nunca mais guardado no banco.
   if (settings?.scheduler) {
@@ -238,7 +246,13 @@ function migrate() {
     db.prepare('INSERT INTO settings(id, data, updated_at) VALUES(1, ?, ?)')
       .run(JSON.stringify(DEFAULT_SETTINGS), nowIso());
   } else {
-    const merged = stripTransportFields(deepMerge(DEFAULT_SETTINGS, JSON.parse(row.data)));
+    const stored = JSON.parse(row.data);
+    // Bancos de antes de 12/2026 guardaram os códigos IBS/CBS vazios; vazio
+    // cede ao padrão do contador para a virada de 2027 não travar a emissão.
+    for (const key of ['ibsCbsCodigoIndOp', 'ibsCbsCst', 'ibsCbsClassTrib']) {
+      if (stored.portal && !String(stored.portal[key] ?? '').trim()) delete stored.portal[key];
+    }
+    const merged = stripTransportFields(deepMerge(DEFAULT_SETTINGS, stored));
     db.prepare('UPDATE settings SET data = ?, updated_at = ? WHERE id = 1')
       .run(JSON.stringify(merged), nowIso());
   }

@@ -14,7 +14,7 @@ const {
   screenshot,
   formatPortalMoney
 } = require('./dom');
-const { moneyFromCents, todayPtBr, renderTemplate, searchTermFor } = require('../utils');
+const { moneyFromCents, todayPtBr, todayIso, ibsCbsActive, renderTemplate, searchTermFor } = require('../utils');
 const { discoverMetadata, archiveDocuments } = require('./documents');
 
 // Trechos que identificam cada opção de SimplesNacional.RegimeApuracaoTributosSN
@@ -39,7 +39,7 @@ function textOverride(overrides, key, fallback) {
   return String(value ?? '').trim();
 }
 
-function buildEmissionData(automation, invoice, settings) {
+function buildEmissionData(automation, invoice, settings, options = {}) {
   const o = automation.overrides || {};
   const client = {
     id: automation.client_id,
@@ -71,7 +71,7 @@ function buildEmissionData(automation, invoice, settings) {
       clientDocument: client.document,
       valueCents: invoice.value_cents
     }),
-    fillIbsCbs: boolOverride(o, 'fillIbsCbs', settings.portal.fillIbsCbs),
+    fillIbsCbs: ibsCbsActive({ today: options.today || todayIso(), simulate: options.simulateIbsCbs }),
     governmentPurchase: boolOverride(o, 'governmentPurchase', settings.portal.governmentPurchase),
     recipientIsBuyer: boolOverride(o, 'recipientIsBuyer', settings.portal.recipientIsBuyer),
     ibsCbsTipoOperacao: textOverride(o, 'ibsCbsTipoOperacao', settings.portal.ibsCbsTipoOperacao),
@@ -115,7 +115,7 @@ function validateEmissionData(data) {
       !data.ibsCbsClassTrib && '"Código de Classificação Tributária do IBS/CBS"'
     ].filter(Boolean);
     if (faltando.length) {
-      throw new Error(`IBS/CBS ligado exige ${faltando.join(' e ')} em Empresa e tributos → Serviço. São decisões fiscais: escolha com seu contador antes de emitir.`);
+      throw new Error(`IBS/CBS (obrigatório desde 01/01/2027) exige ${faltando.join(' e ')} em Empresa e tributos → Serviço. São decisões fiscais: escolha com seu contador antes de emitir.`);
     }
   }
   if (!data.client.document) throw new Error('Cliente sem CPF/CNPJ.');
@@ -124,8 +124,23 @@ function validateEmissionData(data) {
 
 async function fillPeople(page, data) {
   await page.goto(`${baseUrl()}/EmissorNacional/DPS/Pessoas`, { waitUntil: 'networkidle', timeout: 30000 });
+  // Ordem imposta pelo portal (v1.8): a data libera as perguntas seguintes, e
+  // mudar a data ou o IBS/CBS depois de preencher algo abre um "os dados serão
+  // perdidos" que zera a etapa. Por isso: data -> IBS/CBS -> emitir como -> resto.
+  await page.fill('#DataCompetencia', data.emissionDate);
+  await page.locator('#DataCompetencia').blur();
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(500);
   await setRadio(page, 'PreencherInfoIBSCBS', data.fillIbsCbs ? '1' : '0', { optional: true });
-  await page.waitForTimeout(300);
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  // "Você irá emitir esta NFS-e como?": somos sempre o prestador (1). A escolha
+  // carrega município e estabelecimento do emitente por AJAX e só então libera
+  // o resto do formulário.
+  if (await setRadio(page, 'TipoEmitente', '1', { optional: true })) {
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    await page.locator('#Tomador_Inscricao:enabled').waitFor({ timeout: 15000 }).catch(() => {});
+  }
   // Só aparece para optantes do Simples Nacional, e aí é obrigatório.
   await selectChosenValue(
     page,
@@ -135,8 +150,6 @@ async function fillPeople(page, data) {
     { optional: true }
   );
   await page.waitForTimeout(300);
-  await page.fill('#DataCompetencia', data.emissionDate);
-  await page.locator('#DataCompetencia').blur();
   await setRadio(page, 'Tomador.LocalDomicilio', '1');
   await page.waitForTimeout(300);
   await page.fill('#Tomador_Inscricao', data.client.document);
@@ -167,15 +180,22 @@ async function fillService(page, data) {
     await page.waitForTimeout(400);
   }
   await setRadio(page, 'ServicoPrestado.HaExportacaoImunidadeNaoIncidencia', '0', { optional: true });
-  // Tipo de operação: só aparece no modo IBS/CBS e o portal não deixa avançar sem ele.
   if (data.fillIbsCbs) {
-    if (data.ibsCbsTipoOperacao) {
+    // Portal v1.8: CST e cClassTrib saíram da etapa Valores e vieram para cá.
+    await fillIbsCbsClassification(page, data, 'ServicoPrestado');
+    // Tipo de operação: o portal só mostra em alguns casos (ex.: compra
+    // governamental). Escondido, fica de fora — forçar valor em painel oculto
+    // mandaria um dado que a nota não pediu.
+    if (data.ibsCbsTipoOperacao && await page.locator('#ServicoPrestado_CodigoTpOper_chosen').isVisible().catch(() => false)) {
       await selectChosenValue(page, 'ServicoPrestado_CodigoTpOper', data.ibsCbsTipoOperacao, `${data.ibsCbsTipoOperacao} - `, { optional: true });
       await page.waitForTimeout(500);
     }
     if (data.ibsCbsCodigoIndOp) {
       await selectChosenValue(page, 'ServicoPrestado_CodigoIndOp', data.ibsCbsCodigoIndOp, `${data.ibsCbsCodigoIndOp} - `, { optional: true });
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(800);
+      // O portal deduz o município de incidência do indicador; guardamos o que
+      // ele escolheu para a prévia mostrar e o histórico registrar.
+      data.ibsCbsMunicipioIncidencia = await page.locator('#MunicipioIncidencia_Nome').inputValue().catch(() => '');
     }
   }
   await page.fill('#ServicoPrestado_Descricao', data.serviceDescription);
@@ -214,6 +234,9 @@ async function setIssOptions(page, data) {
   await setRadio(page, 'ISSQN.HaSuspensao', data.issSuspension ? '1' : '0', { optional: true });
   await setRadio(page, 'ISSQN.HaRetencao', data.issRetention ? '1' : '0', { optional: true });
   await setRadio(page, 'ISSQN.HaBeneficioMunicipal', data.municipalBenefit ? '1' : '0', { optional: true });
+  // "Será aplicado algum tipo de ajuste à base de cálculo do ISSQN e/ou IBS/CBS?"
+  // Não: sem ajuste, o campo de comércio exterior continua vazio/desabilitado.
+  await setRadio(page, 'ISSQN.HaAjusteValorBC', '0', { optional: true });
   await page.waitForTimeout(800);
 }
 
@@ -291,16 +314,23 @@ async function fillApproxTaxes(page, data) {
   await fillIfEditable(page, '#ValorTributos_ValorTotalMunicipal', formatPortalMoney(data.approxMunicipal));
 }
 
-async function fillTax(page, data) {
-  if (data.fillIbsCbs && data.ibsCbsCst) {
-    await selectChosenValue(page, 'ValorTributos_CodigoSituacaoTributaria', data.ibsCbsCst, `${data.ibsCbsCst} - `, { optional: true });
-    await page.waitForTimeout(800);
-    // As opções deste são filtradas pelo CST acima, por isso ele vem depois.
-    if (data.ibsCbsClassTrib) {
-      await selectChosenValue(page, 'ValorTributos_CodigoClassificacaoTributaria', data.ibsCbsClassTrib, `${data.ibsCbsClassTrib} - `, { optional: true });
-      await page.waitForTimeout(600);
-    }
+// CST e cClassTrib do IBS/CBS. O prefixo muda com a versão do portal
+// (ServicoPrestado na v1.8, ValorTributos antes); campo ausente é ignorado.
+async function fillIbsCbsClassification(page, data, prefix) {
+  if (!data.ibsCbsCst) return;
+  if (!(await selectChosenValue(page, `${prefix}_CodigoSituacaoTributaria`, data.ibsCbsCst, `${data.ibsCbsCst} - `, { optional: true }))) return;
+  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(800);
+  // As opções deste são filtradas pelo CST acima, por isso ele vem depois.
+  if (data.ibsCbsClassTrib) {
+    await selectChosenValue(page, `${prefix}_CodigoClassificacaoTributaria`, data.ibsCbsClassTrib, `${data.ibsCbsClassTrib} - `, { optional: true });
+    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(600);
   }
+}
+
+async function fillTax(page, data) {
+  if (data.fillIbsCbs) await fillIbsCbsClassification(page, data, 'ValorTributos');
   await page.fill('#Valores_ValorServico', formatPortalMoney(data.value));
   await page.locator('#Valores_ValorServico').blur();
   await page.waitForTimeout(700);
@@ -335,9 +365,9 @@ async function captureFailure(page, tag) {
   return `${name}.png`;
 }
 
-async function openFilledReview({ automation, invoice, captureSteps = false }) {
+async function openFilledReview({ automation, invoice, captureSteps = false, simulateIbsCbs = false }) {
   const settings = getSettings();
-  const data = buildEmissionData(automation, invoice, settings);
+  const data = buildEmissionData(automation, invoice, settings, { simulateIbsCbs });
   validateEmissionData(data);
   const browser = await chromium.launch(launchOptions());
   const context = await browser.newContext({ locale: 'pt-BR' });
@@ -369,8 +399,8 @@ async function openFilledReview({ automation, invoice, captureSteps = false }) {
   }
 }
 
-async function previewInvoice({ automation, invoice }) {
-  const { browser, page, data } = await openFilledReview({ automation, invoice, captureSteps: true });
+async function previewInvoice({ automation, invoice, simulateIbsCbs = false }) {
+  const { browser, page, data } = await openFilledReview({ automation, invoice, captureSteps: true, simulateIbsCbs });
   const file = path.join(DATA_DIR, 'debug', `preview-${automation.id}-${Date.now()}.png`);
   try {
     await screenshot(page, file);

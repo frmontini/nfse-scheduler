@@ -60,6 +60,21 @@ function todayPtBr(timeZone = defaultTimezone(), date = new Date()) {
   return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`;
 }
 
+// Mesma data, em ISO (AAAA-MM-DD), para comparar com datas de vigência.
+function todayIso(timeZone = defaultTimezone(), date = new Date()) {
+  const { year, month, day } = zonedParts(date, timeZone);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+// IBS/CBS na NFS-e é obrigatório para o Simples Nacional a partir de
+// 01/01/2027. Antes disso a automação responde Não ao portal; dali em diante,
+// preenche. simulate serve à prévia: testa o fluxo de 2027 sem esperar a data.
+const IBS_CBS_INICIO = '2027-01-01';
+
+function ibsCbsActive({ today, simulate = false }) {
+  return Boolean(simulate) || String(today) >= IBS_CBS_INICIO;
+}
+
 function formatDateTimePtBr(value = new Date(), timeZone = defaultTimezone()) {
   const date = value instanceof Date ? value : new Date(value);
   return new Intl.DateTimeFormat('pt-BR', {
@@ -137,6 +152,9 @@ module.exports = {
   competenceFor,
   competenceParts,
   todayPtBr,
+  todayIso,
+  IBS_CBS_INICIO,
+  ibsCbsActive,
   formatDateTimePtBr,
   parseEmailList,
   nfseNumberFromKey,

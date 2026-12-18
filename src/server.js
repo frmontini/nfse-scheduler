@@ -220,9 +220,14 @@ app.post('/api/automations/:id/toggle', (req, res) => {
   res.json(item);
 });
 app.post('/api/automations/:id/preview', asyncRoute(async (req, res) => {
-  const result = await previewAutomation(req.params.id);
+  const result = await previewAutomation(req.params.id, { simulateIbsCbs: Boolean(req.body?.simulateIbsCbs) });
   const filename = path.basename(result.file);
-  res.json({ ok: true, reviewUrl: result.url, screenshotUrl: `/api/debug/${encodeURIComponent(filename)}` });
+  res.json({
+    ok: true,
+    reviewUrl: result.url,
+    screenshotUrl: `/api/debug/${encodeURIComponent(filename)}`,
+    ibsCbs: result.data?.fillIbsCbs ? { municipioIncidencia: result.data.ibsCbsMunicipioIncidencia || '' } : null
+  });
 }));
 app.post('/api/automations/:id/run', asyncRoute(async (req, res) => {
   if (req.body?.confirmation !== 'EMITIR') return res.status(400).json({ error: 'Confirmação inválida. Envie confirmation="EMITIR".' });

@@ -135,7 +135,7 @@ async function processInvoice(invoiceId, { allowEmission = false } = {}) {
   }
 }
 
-async function previewAutomation(automationId) {
+async function previewAutomation(automationId, { simulateIbsCbs = false } = {}) {
   const automation = getAutomation(automationId);
   if (!automation) throw new Error('Automação não encontrada.');
   const settings = getSettings();
@@ -151,7 +151,7 @@ async function previewAutomation(automationId) {
     discount_incond_cents: automation.discount_incond_cents,
     discount_cond_cents: automation.discount_cond_cents
   };
-  return previewInvoice({ automation, invoice: fakeInvoice });
+  return previewInvoice({ automation, invoice: fakeInvoice, simulateIbsCbs });
 }
 
 async function runAutomationNow(automationId, { confirmEmission = false } = {}) {
