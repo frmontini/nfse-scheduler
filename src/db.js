@@ -73,11 +73,6 @@ const DEFAULT_SETTINGS = {
     approxState: 0,
     approxMunicipal: 0
   },
-  // Endereço público do painel, aprendido do próprio acesso logado (ou
-  // PUBLIC_URL no .env). Serve para o e-mail de alerta mostrar o print.
-  panel: {
-    publicUrl: ''
-  },
   scheduler: {
     enabled: false,
     emissionEnabled: false,
@@ -129,6 +124,9 @@ function stripTransportFields(settings) {
   if (settings?.email) {
     for (const field of DROPPED_EMAIL_FIELDS) delete settings.email[field];
   }
+  // O print do alerta não sai mais por link público; o endereço aprendido
+  // para isso não tem outro uso e sai do banco.
+  if (settings) delete settings.panel;
   // IBS/CBS passou a depender só da data; o interruptor antigo saiu.
   if (settings?.portal) {
     delete settings.portal.fillIbsCbs;

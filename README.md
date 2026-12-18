@@ -433,7 +433,7 @@ Mudança no portal costuma aparecer como nota que simplesmente não sai. Para is
 | `EMAIL_ERROR` | Emitida e arquivada, mas o e-mail ao cliente falhou. |
 | Erro do agendador | O ciclo automático quebrou fora de uma nota. |
 
-O e-mail diz **onde o robô parou** em uma linha legível — etapa, ação, campo e motivo, ex.: `Etapa Pessoas: preencher o CPF/CNPJ do tomador (#Tomador_Inscricao) — o campo estava desabilitado — desistiu após 30 s` — em vez do "Call log" cru do Playwright. O **print da tela aparece no corpo do e-mail** (HTML) e também vai em anexo no tamanho original. A imagem no corpo é servida por `/alerta/<arquivo>.png` com link assinado (HMAC com o mesmo segredo da sessão), válido por 30 dias e só para prints de erro/prévia; sem a assinatura, 404. O endereço do painel é aprendido do próprio acesso logado (domínio público sempre em https) ou fixado com `PUBLIC_URL` no `.env`; sem ele, o print segue só como anexo.
+O e-mail diz **onde o robô parou** em uma linha legível — etapa, ação, campo e motivo, ex.: `Etapa Pessoas: preencher o CPF/CNPJ do tomador (#Tomador_Inscricao) — o campo estava desabilitado — desistiu após 30 s` — em vez do "Call log" cru do Playwright. O **print da tela vai só em anexo** — ele mostra dados de clientes (nome, CNPJ, endereço), então nunca sai por link público.
 
 Como o worker tenta de novo a cada ciclo, o **mesmo erro na mesma nota só é avisado de novo depois de 24 horas**; um erro diferente avisa na hora. Se o próprio alerta falhar (ex.: provedor fora do ar), isso fica no histórico da nota como `ALERT_ERROR` e o ciclo segue. O botão **Testar alerta de falha** manda um exemplo no formato real.
 

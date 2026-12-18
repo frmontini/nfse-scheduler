@@ -3,7 +3,6 @@ const path = require('node:path');
 const { DATA_DIR, getSettings, getInvoice, updateInvoice, addInvoiceEvent, listInvoiceEvents } = require('./db');
 const { renderTemplate, parseEmailList, formatDateTimePtBr, formatBrlFromCents, competenceParts } = require('./utils');
 const { sendMail, verifyMailer, senderAddress, mailProvider, sendTestEmail } = require('./mailer');
-const { signResource } = require('./session');
 
 async function testMailer() {
   return verifyMailer();
@@ -180,7 +179,7 @@ function splitEvidence(error) {
   return text.replace(/\s*\(o que estava na tela: \/api\/debug\/[\w.-]+\.png\)\s*$/, '').trim();
 }
 
-function failureMessage({ status, invoice, error, hasEvidence, imageUrl = null, test = false }) {
+function failureMessage({ status, invoice, error, hasEvidence, test = false }) {
   const text = FAILURE_TEXT[status] || { title: 'teve um problema', detail: '' };
   let competencia = invoice.competence;
   try {
@@ -208,7 +207,6 @@ function failureMessage({ status, invoice, error, hasEvidence, imageUrl = null, 
     '',
     'Onde o robô parou:',
     erro,
-    imageUrl ? `\nPrint da tela: ${imageUrl}` : '',
     hasEvidence ? '\nO print da tela no momento do erro vai em anexo.' : '',
     '',
     rodape
@@ -222,10 +220,7 @@ ${aviso ? `<p style="margin:0 0 12px;padding:8px 12px;background:#eef2ff;border-
 <table style="border-collapse:collapse;font-size:14px;margin-bottom:16px">${dados.map(([k, v]) => `<tr><td style="padding:2px 12px 2px 0;color:#6b7280">${escapeHtml(k)}</td><td style="padding:2px 0">${escapeHtml(v)}</td></tr>`).join('')}</table>
 <p style="margin:0 0 4px;font-size:13px;color:#6b7280">Onde o robô parou</p>
 <p style="margin:0 0 16px;padding:10px 12px;background:#fef3f2;border-left:3px solid #b42318;font-family:Consolas,Menlo,monospace;font-size:13px;white-space:pre-wrap">${escapeHtml(erro)}</p>
-${imageUrl ? `<p style="margin:0 0 4px;font-size:13px;color:#6b7280">O que estava na tela</p>
-<a href="${escapeHtml(imageUrl)}"><img src="${escapeHtml(imageUrl)}" alt="Print da tela no momento do erro" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:1px solid #e5e7eb;border-radius:4px"></a>
-<p style="margin:4px 0 16px;font-size:12px;color:#6b7280">Clique na imagem para abrir em tamanho real (link válido por 30 dias).</p>` : ''}
-<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">${escapeHtml(rodape)}</p>
+${hasEvidence ? '<p style="margin:0 0 16px;font-size:13px;color:#6b7280">O print da tela no momento do erro vai em anexo.</p>\n' : ''}<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">${escapeHtml(rodape)}</p>
 </div></body></html>`;
 
   return {
@@ -233,15 +228,6 @@ ${imageUrl ? `<p style="margin:0 0 4px;font-size:13px;color:#6b7280">O que estav
     text: body,
     html
   };
-}
-
-// Link público assinado para o print, quando se sabe o endereço do painel.
-function evidenceImageUrl(attachments, settings) {
-  const file = attachments[0]?.filename;
-  const base = String(process.env.PUBLIC_URL || settings.panel?.publicUrl || '').replace(/\/+$/, '');
-  if (!file || !base) return null;
-  const { e, s } = signResource(file);
-  return `${base}/alerta/${encodeURIComponent(file)}?e=${e}&s=${encodeURIComponent(s)}`;
 }
 
 // Botão "Testar alerta de falha": mesmo formato do alerta real, para os
@@ -267,7 +253,6 @@ async function sendTestAlert() {
   const competence = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const invoice = { competence, client_name: 'Cliente Exemplo', automation_name: 'Automação de exemplo', value_cents: 29700 };
   const attachments = latestDebugImage();
-  const imageUrl = evidenceImageUrl(attachments, settings);
   await sendMail({
     from: senderAddress(),
     to: recipients.join(', '),
@@ -276,12 +261,11 @@ async function sendTestAlert() {
       invoice,
       error: 'Etapa Pessoas: preencher o CPF/CNPJ do tomador (#Tomador_Inscricao) — o campo estava desabilitado — desistiu após 30 s',
       hasEvidence: attachments.length > 0,
-      imageUrl,
       test: true
     }),
     attachments
   });
-  return { ok: true, recipients, enabled: alertEnabled(settings), image: Boolean(imageUrl) };
+  return { ok: true, recipients, enabled: alertEnabled(settings), screenshot: attachments.length > 0 };
 }
 
 // Nunca lança: um alerta que falha não pode derrubar o ciclo que o chamou.
@@ -300,7 +284,7 @@ async function sendFailureAlert(invoiceId, { status, message }) {
     const info = await sendMail({
       from: senderAddress(),
       to: recipients.join(', '),
-      ...failureMessage({ status, invoice, error, hasEvidence: attachments.length > 0, imageUrl: evidenceImageUrl(attachments, settings) }),
+      ...failureMessage({ status, invoice, error, hasEvidence: attachments.length > 0 }),
       attachments
     });
     addInvoiceEvent(invoiceId, 'ALERT_SENT', `Alerta de falha enviado para ${recipients.join(', ')}.`, { message: error, status, messageId: info.messageId });

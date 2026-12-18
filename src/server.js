@@ -80,18 +80,6 @@ app.use(express.json({ limit: '4mb' }));
 // (a tela de login precisa do CSS). O index.html fica atrás do guard.
 app.get('/api/health', (req, res) => res.json({ ok: true, version: '0.2.0', build: BUILD_ID, uptime: Math.round(process.uptime()) }));
 
-// Print do erro para o e-mail de alerta: público, mas só com assinatura válida
-// (ver session.signResource) e só para prints de erro/prévia.
-app.get('/alerta/:filename', (req, res) => {
-  const filename = path.basename(req.params.filename);
-  if (!/^(erro|preview)-[\w.-]+\.png$/.test(filename)) return res.status(404).end();
-  if (!session.verifyResource(filename, req.query.e, req.query.s)) return res.status(404).end();
-  const target = path.join(DATA_DIR, 'debug', filename);
-  if (!fs.existsSync(target)) return res.status(404).end();
-  res.setHeader('Cache-Control', 'private, max-age=86400');
-  res.sendFile(target);
-});
-
 app.get('/login', (req, res) => {
   if (!session.authRequired() || session.currentUser(req)) return res.redirect('/');
   sendHtml(res, 'login.html');
@@ -172,24 +160,6 @@ app.use(express.static(publicDir, {
 }));
 
 app.use(session.guard);
-
-// O worker não tem requisição para saber o endereço do painel; aprende de quem
-// acessa logado (atrás do proxy, trust proxy já resolve https e o domínio).
-let lastOrigin = null;
-app.use((req, res, next) => {
-  const host = req.get('host') || '';
-  // Atrás do Cloudflare o protocolo interno pode chegar como http; domínio
-  // público sempre responde em https. Só localhost/IP ficam como vieram.
-  const local = /^(localhost|127\.|\d+\.\d+\.\d+\.\d+|\[)/.test(host);
-  const origin = `${local ? req.protocol : 'https'}://${host}`;
-  if (!process.env.PUBLIC_URL && origin !== lastOrigin && host) {
-    lastOrigin = origin;
-    try {
-      if (getSettings().panel?.publicUrl !== origin) saveSettings({ panel: { publicUrl: origin } });
-    } catch {}
-  }
-  next();
-});
 
 function asyncRoute(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
