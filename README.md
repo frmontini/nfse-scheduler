@@ -421,6 +421,20 @@ O remetente sai de `MAIL_FROM` (aceita `Nome <email@dominio>`), com `SMTP_FROM`/
 
 Em **Alertas** há dois testes: **Testar conexão** valida o provedor ativo (`verify()` no SMTP, `GET /v3/account` no Brevo) e **Enviar teste** dispara um e-mail de verdade para o endereço que você digitar — serve para conferir entrega e texto sem emitir nota nenhuma. O card **Segurança da automação** mostra qual provedor está em uso e se ele veio do painel ou do `.env`.
 
+## Alerta quando uma nota falha
+
+Mudança no portal costuma aparecer como nota que simplesmente não sai. Para isso não passar em silêncio, *Alertas → Me avisar quando uma nota falhar* (ligado por padrão) manda e-mail para os mesmos destinatários do aviso de envio (*Avisar quem*, ou o remetente):
+
+| Situação | O que o e-mail diz |
+| --- | --- |
+| `ERROR_BEFORE_SUBMIT` | **Não foi emitida**: parou antes do clique final, tentar de novo é seguro. Erro repetido = portal provavelmente mudou. |
+| `REVIEW_REQUIRED` | **Pode ter sido emitida**: o clique foi dado e o resultado não foi confirmado; confira no portal antes de qualquer coisa. |
+| `DOCUMENT_ERROR` | Emitida, mas o DANFSe/XML não foi baixado — o cliente ainda não recebeu. |
+| `EMAIL_ERROR` | Emitida e arquivada, mas o e-mail ao cliente falhou. |
+| Erro do agendador | O ciclo automático quebrou fora de uma nota. |
+
+O print da tela no momento do erro vai em anexo. Como o worker tenta de novo a cada ciclo, o **mesmo erro na mesma nota só é avisado de novo depois de 24 horas**; um erro diferente avisa na hora. Se o próprio alerta falhar (ex.: provedor fora do ar), isso fica no histórico da nota como `ALERT_ERROR` e o ciclo segue. O botão **Testar alerta de falha** manda um exemplo no formato real.
+
 ## Aviso quando a nota é enviada ao cliente
 
 Na aba **Alertas → Aviso para mim** você define:

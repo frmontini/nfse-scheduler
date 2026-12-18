@@ -7,6 +7,7 @@ Module._load = function (request, ...rest) {
   if (request === 'node-cron') return { schedule: () => ({}) };
   if (request === './db') return { getSettings: () => ({ scheduler: {} }) };
   if (request === './service') return { processDueAutomations: async () => ({}) };
+  if (request === './email') return { sendSystemAlert: async () => ({}) };
   return originalLoad.call(this, request, ...rest);
 };
 const { insideWindow, intervalMinutes } = require('../src/scheduler');

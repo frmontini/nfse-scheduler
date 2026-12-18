@@ -3,6 +3,7 @@ const Sentry = require('@sentry/node');
 const { getSettings } = require('./db');
 const { zonedParts, defaultTimezone } = require('./utils');
 const { processDueAutomations } = require('./service');
+const { sendSystemAlert } = require('./email');
 
 let lastRunAt = 0;
 
@@ -35,6 +36,7 @@ function startScheduler() {
     } catch (err) {
       console.error('[scheduler]', err);
       Sentry.captureException(err);
+      await sendSystemAlert(err.message);
     }
   });
   return task;

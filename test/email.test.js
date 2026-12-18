@@ -11,7 +11,12 @@ const fakeDb = {
   getSettings: () => scenario.settings,
   getInvoice: () => scenario.invoice,
   updateInvoice: (id, patch) => Object.assign(scenario.invoice, patch),
-  addInvoiceEvent: (id, type, message, details) => scenario.events.push({ type, message, details })
+  addInvoiceEvent: (id, type, message, details) => scenario.events.push({ type, message, details, at: scenario.now || new Date().toISOString() }),
+  // Mesma forma do banco: mais recente primeiro, detalhes em JSON.
+  listInvoiceEvents: () => [...scenario.events].reverse().map((e) => ({
+    type: e.type, message: e.message, details_json: e.details ? JSON.stringify(e.details) : null, created_at: e.at
+  })),
+  DATA_DIR: '/nao-existe'
 };
 const fakeMailer = {
   mailProvider: () => 'smtp',
@@ -29,7 +34,7 @@ Module._load = function (request, ...rest) {
   if (request === './db') return fakeDb;
   return originalLoad.call(this, request, ...rest);
 };
-const { sendInvoiceEmail } = require('../src/email');
+const { sendInvoiceEmail, sendFailureAlert } = require('../src/email');
 Module._load = originalLoad;
 
 function setup(emailSettings = {}) {
@@ -51,6 +56,7 @@ function setup(emailSettings = {}) {
   };
   scenario.events = [];
   scenario.sent = [];
+  scenario.now = undefined;
   scenario.sendResult = () => ({ messageId: 'ok', rejected: [] });
 }
 
@@ -110,4 +116,56 @@ test('aviso desligado não gera e-mail extra', async () => {
   await sendInvoiceEmail(1);
   assert.equal(scenario.sent.length, 1);
   assert.deepEqual(scenario.events.map((e) => e.type), ['EMAIL_SENT']);
+});
+
+test('falha de emissão avisa uma vez e não repete o mesmo erro no mesmo dia', async () => {
+  setup();
+  scenario.invoice.automation_name = 'ACME mensal';
+  const erro = 'Etapa Pessoas: Campo obrigatório (o que estava na tela: /api/debug/erro-automacao-1-1.png)';
+  const primeiro = await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: erro });
+  assert.equal(primeiro.ok, true);
+  assert.equal(scenario.sent.length, 1);
+  assert.equal(scenario.sent[0].to, 'chefe@empresa.com');
+  assert.equal(scenario.sent[0].subject, '[NFS-e] ACME 08/2026: não foi emitida');
+  assert.match(scenario.sent[0].text, /ANTES do clique final/);
+  assert.match(scenario.sent[0].text, /Campo obrigatório/);
+  // Print inexistente não vira anexo quebrado.
+  assert.deepEqual(scenario.sent[0].attachments, []);
+
+  // O worker tenta de novo no ciclo seguinte: mesmo erro, sem novo e-mail.
+  const repetido = await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: erro });
+  assert.equal(repetido.skipped, 'repeated');
+  assert.equal(scenario.sent.length, 1);
+
+  // Erro diferente avisa na hora.
+  await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'Etapa Serviço: Campo obrigatório' });
+  assert.equal(scenario.sent.length, 2);
+});
+
+test('mesmo erro volta a avisar depois de 24 horas', async () => {
+  setup();
+  scenario.now = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+  await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'x' });
+  scenario.now = undefined;
+  await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'x' });
+  assert.equal(scenario.sent.length, 2);
+});
+
+test('resultado incerto avisa para conferir no portal', async () => {
+  setup();
+  await sendFailureAlert(1, { status: 'REVIEW_REQUIRED', message: 'O portal permaneceu na tela final' });
+  assert.match(scenario.sent[0].subject, /pode ter sido emitida/);
+  assert.match(scenario.sent[0].text, /reemissão automática foi bloqueada/);
+});
+
+test('alerta desligado não manda nada, e falha do alerta não lança', async () => {
+  setup({ alertOnError: false });
+  assert.equal((await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'x' })).skipped, 'disabled');
+  assert.equal(scenario.sent.length, 0);
+
+  setup();
+  scenario.sendResult = () => { throw new Error('Brevo fora do ar'); };
+  const r = await sendFailureAlert(1, { status: 'ERROR_BEFORE_SUBMIT', message: 'x' });
+  assert.equal(r.ok, false);
+  assert.equal(scenario.events.at(-1).type, 'ALERT_ERROR');
 });

@@ -272,11 +272,13 @@
 
         <form id="alertsForm">
           <div class="card">
-            <div class="card-head"><div><h2>Aviso para mim</h2><p>Ping a cada NFS-e que chega ao cliente.</p></div></div>
+            <div class="card-head"><div><h2>Aviso para mim</h2><p>Ping a cada NFS-e que chega ao cliente — e alerta quando uma não sai.</p></div></div>
             <div class="toggle-grid">
+              <label class="toggle"><input type="checkbox" name="email.alertOnError"><span></span>Me avisar quando uma nota falhar</label>
               <label class="toggle"><input type="checkbox" name="email.notifyOnSent"><span></span>Quero ser avisado a cada nota enviada</label>
               <label class="toggle"><input type="checkbox" name="email.notifyAttach"><span></span>Anexar PDF/XML no aviso</label>
             </div>
+            <div class="actions"><button class="btn secondary small" type="button" id="sendTestAlertBtn">Testar alerta de falha</button></div>
             <div class="form-grid cols-2">
               <label>Avisar quem<input name="email.notifyTo" placeholder="Vazio = usa o remetente"><small>Vários e-mails separados por vírgula.</small></label>
               <label>Como avisar<select name="email.notifyMode">
@@ -287,7 +289,7 @@
               <label class="span-2">Assunto do aviso<input name="email.notifySubject"></label>
               <label class="span-2">Mensagem do aviso<textarea name="email.notifyBody" rows="5"></textarea><small>Placeholders: {CLIENTE}, {DOCUMENTO}, {NUMERO}, {CHAVE}, {VALOR}, {MES}, {ANO}, {EMAIL}, {DATA}.</small></label>
             </div>
-            <div class="notice info">O aviso só sai depois que o cliente recebe. Se o aviso falhar, a nota continua <strong>Enviada</strong> e a falha aparece no histórico.</div>
+            <div class="notice info">O aviso só sai depois que o cliente recebe. Se o aviso falhar, a nota continua <strong>Enviada</strong> e a falha aparece no histórico.<br><strong>Alerta de falha:</strong> vai para os mesmos destinatários quando a nota não é emitida (o sinal típico de que o portal mudou), quando o resultado da emissão fica incerto, ou quando o PDF ou o e-mail ao cliente não saem — com o print da tela do erro em anexo. O mesmo erro na mesma nota só é avisado de novo depois de 24 horas.</div>
           </div>
 
           <div class="card">

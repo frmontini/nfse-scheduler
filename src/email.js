@@ -1,6 +1,7 @@
 const fs = require('node:fs');
-const { getSettings, getInvoice, updateInvoice, addInvoiceEvent } = require('./db');
-const { renderTemplate, parseEmailList, formatDateTimePtBr } = require('./utils');
+const path = require('node:path');
+const { DATA_DIR, getSettings, getInvoice, updateInvoice, addInvoiceEvent, listInvoiceEvents } = require('./db');
+const { renderTemplate, parseEmailList, formatDateTimePtBr, formatBrlFromCents, competenceParts } = require('./utils');
 const { sendMail, verifyMailer, senderAddress, mailProvider, sendTestEmail } = require('./mailer');
 
 async function testMailer() {
@@ -118,4 +119,163 @@ function noticeFailed(invoiceId, notice, message) {
   updateInvoice(invoiceId, { last_error: message });
 }
 
-module.exports = { testMailer, sendInvoiceEmail, sendTestEmail };
+// ---------------------------------------------------------------------------
+// Alerta de falha. Sem ele, uma mudança no portal só aparece quando alguém
+// abre o painel — ou quando o cliente reclama que a nota não chegou.
+
+const ALERT_REPEAT_MS = 24 * 60 * 60 * 1000;
+
+const FAILURE_TEXT = {
+  ERROR_BEFORE_SUBMIT: {
+    title: 'não foi emitida',
+    detail: 'O robô parou ANTES do clique final: nada foi enviado ao portal, então tentar de novo é seguro. Ele tenta sozinho no próximo ciclo. Se o mesmo erro se repetir, o mais provável é que o portal tenha mudado algum campo.'
+  },
+  REVIEW_REQUIRED: {
+    title: 'pode ter sido emitida — confira no portal',
+    detail: 'O clique de emissão foi dado, mas o resultado não foi confirmado. A nota PODE existir no portal. A reemissão automática foi bloqueada para não duplicar: confira em Notas emitidas antes de qualquer outra ação.'
+  },
+  DOCUMENT_ERROR: {
+    title: 'foi emitida, mas o DANFSe/XML não foi baixado',
+    detail: 'A NFS-e existe no portal, mas o PDF não foi arquivado e o cliente ainda não recebeu. O robô tenta baixar de novo nos próximos ciclos.'
+  },
+  EMAIL_ERROR: {
+    title: 'foi emitida, mas o e-mail ao cliente falhou',
+    detail: 'A NFS-e existe no portal e está arquivada, mas o envio ao cliente não saiu. O robô tenta reenviar nos próximos ciclos.'
+  }
+};
+
+// O emissor cita o print do erro como "(o que estava na tela: /api/debug/x.png)".
+function evidenceAttachment(message) {
+  const name = String(message || '').match(/\/api\/debug\/([\w.-]+\.png)/)?.[1];
+  if (!name) return [];
+  try {
+    const file = path.join(DATA_DIR, 'debug', name);
+    return fs.existsSync(file) ? [{ filename: name, path: file }] : [];
+  } catch {
+    return [];
+  }
+}
+
+function alertEnabled(settings) {
+  return settings.email?.alertOnError !== false;
+}
+
+function recentlyAlerted(invoiceId, message, now = Date.now()) {
+  const last = (listInvoiceEvents(invoiceId) || []).find((e) => e.type === 'ALERT_SENT');
+  if (!last) return false;
+  let details = {};
+  try { details = JSON.parse(last.details_json || '{}'); } catch {}
+  return details.message === message && now - Date.parse(last.created_at) < ALERT_REPEAT_MS;
+}
+
+function failureMessage({ status, invoice, error, hasEvidence, test = false }) {
+  const text = FAILURE_TEXT[status] || { title: 'teve um problema', detail: '' };
+  let competencia = invoice.competence;
+  try {
+    const { year, month } = competenceParts(invoice.competence);
+    competencia = `${String(month).padStart(2, '0')}/${year}`;
+  } catch {}
+  const cliente = invoice.client_name || 'cliente';
+  const body = [
+    test ? 'TESTE — este é um exemplo do alerta de falha; nenhuma nota teve problema. Pode ignorar.\n' : '',
+    `A NFS-e de ${competencia} para ${cliente} ${text.title}.`,
+    '',
+    text.detail,
+    '',
+    `Automação: ${invoice.automation_name || invoice.automation_id || '—'}`,
+    `Cliente: ${cliente}${invoice.client_document ? ` (${invoice.client_document})` : ''}`,
+    `Valor: ${invoice.value_cents != null ? formatBrlFromCents(invoice.value_cents) : '—'}`,
+    `Situação no painel: ${status}`,
+    `Quando: ${formatDateTimePtBr(new Date())}`,
+    '',
+    'Erro:',
+    error,
+    hasEvidence ? '\nO print da tela no momento do erro vai em anexo.' : '',
+    '',
+    'Mensagem automática do NFS-e Auto Panel. O mesmo erro nesta nota só é avisado de novo depois de 24 horas.'
+  ].join('\n').replace(/^\n/, '');
+  return {
+    subject: `${test ? '[TESTE] ' : ''}[NFS-e] ${cliente} ${competencia}: ${text.title}`,
+    text: body
+  };
+}
+
+// Botão "Testar alerta de falha": mesmo formato do alerta real, para os
+// mesmos destinatários, sem depender de uma nota quebrar.
+async function sendTestAlert() {
+  const settings = getSettings();
+  const recipients = noticeRecipients(settings);
+  if (!recipients.length) throw new Error('Nenhum destinatário de aviso configurado; preencha “Avisar quem” ou MAIL_FROM.');
+  const now = new Date();
+  const competence = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const invoice = { competence, client_name: 'Cliente Exemplo', automation_name: 'Automação de exemplo', value_cents: 29700 };
+  await sendMail({
+    from: senderAddress(),
+    to: recipients.join(', '),
+    ...failureMessage({
+      status: 'ERROR_BEFORE_SUBMIT',
+      invoice,
+      error: 'Etapa Pessoas: Campo obrigatório (exemplo do que aparece quando o portal muda um campo).',
+      hasEvidence: false,
+      test: true
+    }),
+    attachments: []
+  });
+  return { ok: true, recipients, enabled: alertEnabled(settings) };
+}
+
+// Nunca lança: um alerta que falha não pode derrubar o ciclo que o chamou.
+async function sendFailureAlert(invoiceId, { status, message }) {
+  try {
+    const settings = getSettings();
+    if (!alertEnabled(settings)) return { skipped: 'disabled' };
+    const invoice = getInvoice(invoiceId);
+    if (!invoice) return { skipped: 'no_invoice' };
+    const error = String(message || invoice.last_error || 'Erro sem mensagem.');
+    if (recentlyAlerted(invoiceId, error)) return { skipped: 'repeated' };
+    const recipients = noticeRecipients(settings);
+    if (!recipients.length) throw new Error('Nenhum destinatário de aviso configurado; preencha “Avisar quem” ou MAIL_FROM.');
+
+    const attachments = evidenceAttachment(error);
+    const info = await sendMail({
+      from: senderAddress(),
+      to: recipients.join(', '),
+      ...failureMessage({ status, invoice, error, hasEvidence: attachments.length > 0 }),
+      attachments
+    });
+    addInvoiceEvent(invoiceId, 'ALERT_SENT', `Alerta de falha enviado para ${recipients.join(', ')}.`, { message: error, status, messageId: info.messageId });
+    return { ok: true, recipients };
+  } catch (err) {
+    try { addInvoiceEvent(invoiceId, 'ALERT_ERROR', `Alerta de falha não enviado: ${err.message}`); } catch {}
+    return { ok: false, error: err.message };
+  }
+}
+
+// Falha fora de uma nota (ex.: o ciclo do agendador quebrou). Sem nota onde
+// registrar, a repetição é controlada em memória.
+const systemAlerts = new Map();
+async function sendSystemAlert(message) {
+  try {
+    const settings = getSettings();
+    if (!alertEnabled(settings)) return { skipped: 'disabled' };
+    const error = String(message || 'Erro sem mensagem.');
+    const last = systemAlerts.get(error);
+    if (last && Date.now() - last < ALERT_REPEAT_MS) return { skipped: 'repeated' };
+    const recipients = noticeRecipients(settings);
+    if (!recipients.length) return { skipped: 'no_recipients' };
+    await sendMail({
+      from: senderAddress(),
+      to: recipients.join(', '),
+      subject: '[NFS-e] O agendador encontrou um erro',
+      text: `O ciclo automático de emissão falhou em ${formatDateTimePtBr(new Date())}.\n\nErro:\n${error}\n\nAbra o painel para conferir as notas pendentes.\n\nMensagem automática do NFS-e Auto Panel. O mesmo erro só é avisado de novo depois de 24 horas.`,
+      attachments: evidenceAttachment(error)
+    });
+    systemAlerts.set(error, Date.now());
+    return { ok: true, recipients };
+  } catch (err) {
+    console.error('[alerta]', err.message);
+    return { ok: false, error: err.message };
+  }
+}
+
+module.exports = { testMailer, sendInvoiceEmail, sendTestEmail, sendFailureAlert, sendSystemAlert, sendTestAlert };

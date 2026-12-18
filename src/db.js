@@ -88,6 +88,9 @@ const DEFAULT_SETTINGS = {
     requirePdf: true,
     attachXml: true,
     notifyOnSent: true,
+    // Avisa quando uma nota não sai (ou sai sem PDF/e-mail): é como se fica
+    // sabendo que o portal mudou.
+    alertOnError: true,
     notifyMode: 'separate',
     notifyTo: '',
     notifyAttach: false,

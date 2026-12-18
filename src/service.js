@@ -12,7 +12,7 @@ const {
 } = require('./db');
 const { zonedParts, scheduledDay, competenceFor, defaultTimezone } = require('./utils');
 const { previewInvoice, issueInvoice, retrieveDocuments } = require('./emitter/national');
-const { sendInvoiceEmail } = require('./email');
+const { sendInvoiceEmail, sendFailureAlert } = require('./email');
 const Sentry = require('@sentry/node');
 
 let workerBusy = false;
@@ -81,7 +81,9 @@ async function processInvoice(invoiceId, { allowEmission = false } = {}) {
 
   if (['SENT', 'ISSUED', 'SUBMITTING', 'REVIEW_REQUIRED'].includes(invoice.status)) return invoice;
   if (invoice.submitted_at) {
-    updateInvoice(invoice.id, { status: 'REVIEW_REQUIRED', last_error: 'Registro já ultrapassou a fronteira de envio ao portal; reemissão automática bloqueada.' });
+    const message = 'Registro já ultrapassou a fronteira de envio ao portal; reemissão automática bloqueada.';
+    updateInvoice(invoice.id, { status: 'REVIEW_REQUIRED', last_error: message });
+    await sendFailureAlert(invoice.id, { status: 'REVIEW_REQUIRED', message });
     return getInvoice(invoice.id);
   }
   if (!allowEmission) return invoice;
@@ -116,21 +118,20 @@ async function processInvoice(invoiceId, { allowEmission = false } = {}) {
         await sendInvoiceEmail(invoice.id);
       } catch (emailErr) {
         invoice = getInvoice(invoice.id);
-        updateInvoice(invoice.id, { status: invoice.pdf_path ? 'EMAIL_ERROR' : 'DOCUMENT_ERROR', last_error: emailErr.message });
+        const status = invoice.pdf_path ? 'EMAIL_ERROR' : 'DOCUMENT_ERROR';
+        updateInvoice(invoice.id, { status, last_error: emailErr.message });
         addInvoiceEvent(invoice.id, 'EMAIL_ERROR', emailErr.message);
+        await sendFailureAlert(invoice.id, { status, message: emailErr.message });
       }
     }
     return getInvoice(invoice.id);
   } catch (err) {
     Sentry.captureException(err, { tags: { invoice: invoice?.id } });
     invoice = getInvoice(invoice.id);
-    if (invoice?.submitted_at) {
-      updateInvoice(invoice.id, { status: 'REVIEW_REQUIRED', last_error: err.message });
-      addInvoiceEvent(invoice.id, 'REVIEW_REQUIRED', `Resultado incerto após início da submissão: ${err.message}`);
-    } else {
-      updateInvoice(invoice.id, { status: 'ERROR_BEFORE_SUBMIT', last_error: err.message });
-      addInvoiceEvent(invoice.id, 'ERROR_BEFORE_SUBMIT', err.message);
-    }
+    const status = invoice?.submitted_at ? 'REVIEW_REQUIRED' : 'ERROR_BEFORE_SUBMIT';
+    updateInvoice(invoice.id, { status, last_error: err.message });
+    addInvoiceEvent(invoice.id, status, status === 'REVIEW_REQUIRED' ? `Resultado incerto após início da submissão: ${err.message}` : err.message);
+    await sendFailureAlert(invoice.id, { status, message: err.message });
     return getInvoice(invoice.id);
   }
 }
@@ -182,6 +183,7 @@ async function retryDocuments(invoiceId) {
   } catch (err) {
     updateInvoice(invoice.id, { status: 'DOCUMENT_ERROR', last_error: err.message });
     addInvoiceEvent(invoice.id, 'DOCUMENT_ERROR', err.message);
+    await sendFailureAlert(invoice.id, { status: 'DOCUMENT_ERROR', message: err.message });
     return getInvoice(invoice.id);
   }
 }
@@ -192,8 +194,10 @@ async function retryEmail(invoiceId) {
   } catch (err) {
     const invoice = getInvoice(invoiceId);
     if (invoice) {
-      updateInvoice(invoiceId, { status: invoice.pdf_path ? 'EMAIL_ERROR' : 'DOCUMENT_ERROR', last_error: err.message });
+      const status = invoice.pdf_path ? 'EMAIL_ERROR' : 'DOCUMENT_ERROR';
+      updateInvoice(invoiceId, { status, last_error: err.message });
       addInvoiceEvent(invoiceId, 'EMAIL_ERROR', err.message);
+      await sendFailureAlert(invoiceId, { status, message: err.message });
     }
     throw err;
   }

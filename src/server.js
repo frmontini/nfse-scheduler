@@ -52,7 +52,7 @@ const {
   retryEmail
 } = require('./service');
 const { testPortalLogin } = require('./emitter/national');
-const { testMailer, sendTestEmail } = require('./email');
+const { testMailer, sendTestEmail, sendTestAlert } = require('./email');
 const { mailProvider, providerLabel, mailConfigured, mailConfig } = require('./mailer');
 
 const mailFrom = () => mailConfig().from || null;
@@ -285,6 +285,7 @@ app.get('/api/debug/:filename', (req, res) => {
 
 app.post('/api/test-login', asyncRoute(async (req, res) => res.json(await testPortalLogin())));
 app.post('/api/send-test-email', asyncRoute(async (req, res) => res.json(await sendTestEmail(req.body?.to))));
+app.post('/api/send-test-alert', asyncRoute(async (req, res) => res.json(await sendTestAlert())));
 app.post('/api/import-xml', (req, res, next) => {
   try {
     const xml = String(req.body?.xml || '');
