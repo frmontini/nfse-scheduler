@@ -143,4 +143,14 @@ function dadosDanfse(html) {
   };
 }
 
-module.exports = { parseNotaHtml, dadosDanfse, parseEndereco, limpar };
+// O mínimo para o documento valer como DANFSe. Lista vazia = pode gerar.
+function camposFaltando(dados) {
+  const faltando = [];
+  if (!dados?.chave) faltando.push('chave de acesso');
+  if (!dados?.emitente?.nome) faltando.push('prestador');
+  if (!dados?.tomador?.nome) faltando.push('tomador');
+  if (!/[1-9]/.test(dados?.issqn?.valorServico || '')) faltando.push('valor do serviço');
+  return faltando;
+}
+
+module.exports = { parseNotaHtml, dadosDanfse, camposFaltando, parseEndereco, limpar };

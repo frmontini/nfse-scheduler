@@ -3,7 +3,7 @@ const path = require('node:path');
 const { DATA_DIR } = require('../db');
 const { baseUrl } = require('./auth');
 const { safeFilename, competenceParts, MONTHS_PT, nfseNumberFromKey } = require('../utils');
-const { dadosDanfse } = require('../danfse-parse');
+const { dadosDanfse, camposFaltando } = require('../danfse-parse');
 const { renderDanfseHtml } = require('../danfse');
 
 function extractAccessKey(text) {
@@ -85,6 +85,12 @@ async function archiveDocuments({ page, context, invoice, accessKey }) {
   const pdfPath = path.join(dir, `${safeFilename(accessKey)}-danfse.pdf`);
   try {
     const dados = dadosDanfse(await page.content());
+    // Portal fora do ar, chave errada ou tela nova: sem os campos da nota o
+    // documento sairia em branco, com R$ 0,00, e iria para o cliente assim.
+    const faltando = camposFaltando(dados);
+    if (faltando.length) {
+      throw new Error(`a página da nota no portal não trouxe ${faltando.join(', ')}; nenhum PDF foi gerado.`);
+    }
     dados.numero = invoice.nfse_number || nfseNumberFromKey(accessKey) || dados.numero || '';
     dados.competencia = competenciaExtenso(invoice.competence);
     // Os valores vêm da nota no portal, não do que registramos aqui: se o
