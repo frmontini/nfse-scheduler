@@ -58,7 +58,7 @@ function setup(emailSettings = {}) {
   scenario.invoice = {
     id: 1, competence: '2026-08', status: 'ISSUED', email_enabled: 1, email_attempts: 0,
     client_name: 'ACME', client_document: '00000000000191', client_email: 'cliente@acme.com',
-    nfse_number: '123', access_key: 'CHAVE', value_cents: 50000, pdf_path: null, xml_path: null
+    nfse_number: '123', access_key: '3532504221122233300018100000000001102612700000XYZ1', value_cents: 50000, pdf_path: null, xml_path: null
   };
   scenario.events = [];
   scenario.sent = [];
@@ -191,4 +191,24 @@ test('print vai só em anexo: nenhum link para ele sai no e-mail', async () => {
     assert.match(corpo, /o campo estava desabilitado/);
     assert.match(corpo, /vai em anexo/);
   }
+});
+
+test('nota zerada ou com chave cortada não sai para o cliente', async () => {
+  for (const defeito of [{ value_cents: 0 }, { access_key: '3532504221122233300018100000000001102612700000' }, { nfse_number: null }]) {
+    setup();
+    Object.assign(scenario.invoice, defeito);
+    await assert.rejects(() => sendInvoiceEmail(1), /E-mail não enviado/);
+    assert.equal(scenario.sent.length, 0);
+  }
+});
+
+test('errata avisa o cliente e exige o PDF', async () => {
+  setup();
+  await assert.rejects(() => sendInvoiceEmail(1, { errata: true }), /gere o DANFSe/);
+  scenario.invoice.pdf_path = path.join(TMP, 'nota.pdf');
+  fs.writeFileSync(scenario.invoice.pdf_path, 'pdf');
+  await sendInvoiceEmail(1, { errata: true });
+  assert.match(scenario.sent[0].subject, /^Errata - NFS-e/);
+  assert.match(scenario.sent[0].text, /desconsidere o anexo anterior/);
+  assert.equal(scenario.sent[0].attachments[0].filename, 'DANFSe.pdf');
 });

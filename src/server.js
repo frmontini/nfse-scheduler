@@ -257,7 +257,7 @@ app.post('/api/invoices/registrar', (req, res, next) => {
   } catch (err) { next(err); }
 });
 app.post('/api/invoices/:id/retry-documents', asyncRoute(async (req, res) => res.json(await retryDocuments(req.params.id))));
-app.post('/api/invoices/:id/retry-email', asyncRoute(async (req, res) => res.json(await retryEmail(req.params.id))));
+app.post('/api/invoices/:id/retry-email', asyncRoute(async (req, res) => res.json(await retryEmail(req.params.id, { errata: req.body?.errata === true }))));
 
 app.get('/api/invoices/:id/file/:kind', (req, res) => {
   const invoice = getInvoice(req.params.id);

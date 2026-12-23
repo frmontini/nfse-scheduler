@@ -10,7 +10,7 @@ const {
   listRetryableDocuments,
   listRetryableEmails
 } = require('./db');
-const { zonedParts, scheduledDay, competenceFor, defaultTimezone } = require('./utils');
+const { zonedParts, scheduledDay, competenceFor, defaultTimezone, nfseNumberFromKey } = require('./utils');
 const { previewInvoice, issueInvoice, retrieveDocuments } = require('./emitter/national');
 const { sendInvoiceEmail, sendFailureAlert } = require('./email');
 const Sentry = require('@sentry/node');
@@ -172,10 +172,14 @@ async function retryDocuments(invoiceId) {
   if (!invoice.access_key) throw new Error('A chave da NFS-e não foi capturada; confira manualmente antes de qualquer ação.');
   try {
     const docs = await retrieveDocuments(invoice);
+    // PDF feito com a chave cortada saiu em branco: não serve de reserva.
+    const pdfPath = docs.pdfPath || (docs.accessKey === invoice.access_key ? invoice.pdf_path : null);
     updateInvoice(invoice.id, {
+      access_key: docs.accessKey || invoice.access_key,
+      nfse_number: invoice.nfse_number || nfseNumberFromKey(docs.accessKey),
       xml_path: docs.xmlPath || invoice.xml_path,
-      pdf_path: docs.pdfPath || invoice.pdf_path,
-      status: (docs.pdfPath || invoice.pdf_path) ? 'ISSUED' : 'DOCUMENT_ERROR',
+      pdf_path: pdfPath,
+      status: pdfPath ? 'ISSUED' : 'DOCUMENT_ERROR',
       last_error: docs.warnings?.length ? docs.warnings.join(' | ') : null
     });
     addInvoiceEvent(invoice.id, 'DOCUMENT_RETRY', docs.pdfPath ? 'DANFSe gerado a partir da nota no portal.' : 'Nova tentativa não conseguiu gerar o DANFSe.', { warnings: docs.warnings, notes: docs.notes });
@@ -188,9 +192,9 @@ async function retryDocuments(invoiceId) {
   }
 }
 
-async function retryEmail(invoiceId) {
+async function retryEmail(invoiceId, { errata = false } = {}) {
   try {
-    return await sendInvoiceEmail(invoiceId);
+    return await sendInvoiceEmail(invoiceId, { errata });
   } catch (err) {
     const invoice = getInvoice(invoiceId);
     if (invoice) {

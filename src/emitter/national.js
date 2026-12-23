@@ -15,7 +15,7 @@ const {
   formatPortalMoney
 } = require('./dom');
 const { moneyFromCents, todayPtBr, todayIso, ibsCbsActive, renderTemplate, searchTermFor, summarizeAutomationError } = require('../utils');
-const { discoverMetadata, archiveDocuments } = require('./documents');
+const { discoverMetadata, archiveDocuments, completeAccessKey } = require('./documents');
 
 // Trechos que identificam cada opção de SimplesNacional.RegimeApuracaoTributosSN
 // no widget Chosen (as três começam igual, então o recorte precisa ser o final).
@@ -463,7 +463,9 @@ async function retrieveDocuments(invoice) {
   const page = await context.newPage();
   try {
     await login(page);
-    return await archiveDocuments({ page, context, invoice, accessKey: invoice.access_key });
+    const accessKey = await completeAccessKey(page, invoice.access_key);
+    const docs = await archiveDocuments({ page, context, invoice, accessKey });
+    return { ...docs, accessKey };
   } finally {
     await browser.close().catch(() => {});
   }

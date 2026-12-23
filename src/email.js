@@ -37,7 +37,28 @@ async function sendSentNotice(settings, tplData, attachments) {
   return { recipients, messageId: info.messageId };
 }
 
-async function sendInvoiceEmail(invoiceId) {
+// Última conferência antes de o e-mail sair: nota zerada ou com a chave
+// incompleta é erro, não documento.
+function dadosInvalidos(invoice) {
+  const faltando = [];
+  if (!/^[0-9A-Z]{50}$/i.test(invoice.access_key || '')) faltando.push('chave de acesso completa');
+  if (!(Number(invoice.nfse_number) > 0)) faltando.push('número da NFS-e');
+  if (!(Number(invoice.value_cents) > 0)) faltando.push('valor maior que zero');
+  return faltando;
+}
+
+function textoErrata(invoice, tplData) {
+  return [
+    'Olá,',
+    renderTemplate('O e-mail anterior com a NFS-e referente a {MES}/{ANO} foi enviado com o PDF em branco, com valor R$ 0,00, por uma falha no nosso sistema.', tplData),
+    `Segue em anexo o documento correto da NFS-e nº ${invoice.nfse_number}. Por favor, desconsidere o anexo anterior.`,
+    'A nota fiscal é a mesma e está válida: não houve nova emissão nem cobrança adicional.',
+    'Pedimos desculpas pelo transtorno.',
+    'Atenciosamente.'
+  ].join('\n\n');
+}
+
+async function sendInvoiceEmail(invoiceId, { errata = false } = {}) {
   const invoice = getInvoice(invoiceId);
   if (!invoice) throw new Error('Nota não encontrada.');
   const settings = getSettings();
@@ -45,6 +66,12 @@ async function sendInvoiceEmail(invoiceId) {
   if (!invoice.client_email) throw new Error('Cliente não possui e-mail cadastrado.');
   if (settings.email.requirePdf && (!invoice.pdf_path || !fs.existsSync(invoice.pdf_path))) {
     throw new Error('PDF/DANFSe ainda não está disponível; e-mail não enviado.');
+  }
+
+  const faltando = dadosInvalidos(invoice);
+  if (faltando.length) throw new Error(`E-mail não enviado: a nota está sem ${faltando.join(', ')}.`);
+  if (errata && !(invoice.pdf_path && fs.existsSync(invoice.pdf_path))) {
+    throw new Error('Errata não enviada: gere o DANFSe correto antes.');
   }
 
   const sentAt = new Date();
@@ -71,8 +98,8 @@ async function sendInvoiceEmail(invoiceId) {
     from,
     to: invoice.client_email,
     bcc: bcc.length ? bcc.join(', ') : undefined,
-    subject: renderTemplate(settings.email.subject, tplData),
-    text: renderTemplate(settings.email.body, tplData),
+    subject: `${errata ? 'Errata - ' : ''}${renderTemplate(settings.email.subject, tplData)}`,
+    text: errata ? textoErrata(invoice, tplData) : renderTemplate(settings.email.body, tplData),
     attachments
   });
 
@@ -82,7 +109,7 @@ async function sendInvoiceEmail(invoiceId) {
   }
 
   updateInvoice(invoiceId, { status: 'SENT', email_sent_at: sentAt.toISOString(), last_error: null });
-  addInvoiceEvent(invoiceId, 'EMAIL_SENT', `NFS-e enviada para ${invoice.client_email}.`, { provider: mailProvider(), messageId: info.messageId, bcc, rejected });
+  addInvoiceEvent(invoiceId, 'EMAIL_SENT', `${errata ? 'Errata da NFS-e' : 'NFS-e'} enviada para ${invoice.client_email}.`, { provider: mailProvider(), messageId: info.messageId, bcc, rejected });
 
   const notice = { mode, ok: false };
   if (mode === 'bcc' || mode === 'both') {

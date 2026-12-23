@@ -109,3 +109,47 @@ test('página que não é a da nota não vira DANFSe zerado', () => {
   );
   assert.deepEqual(camposFaltando(dadosDanfse(VISUALIZACAO.replace('198,00', '0,00'))), ['valor do serviço']);
 });
+
+// Mesma marcação da v1.8: seções e rótulos renomeados, chave com letras (dados fictícios).
+const CHAVE_V18 = '3532504221122233300018100000000001102612700000XYZ1';
+const campoV18 = (r, v) => `<div class="form-group"><label class="control-label"><span>${r}</span></label><span class="form-control-static texto">${v}</span></div>`;
+const reaisV18 = (r, v) => `<div class="form-group"><label class="control-label"><span>${r}</span></label><div class="input-group"><span class="input-group-addon">R$</span><span class="form-control-static texto numero">${v}</span></div> </div>`;
+const VISUALIZACAO_V18 = `
+<h3 class="panel-title">Informações da NFS-e</h3>${campoV18('Chave de acesso', CHAVE_V18)}${campoV18('Número', '110')}${campoV18('Situação', '100 - NFS-e Gerada')}${campoV18('Ambiente Gerador', '2 - Sefin Nacional NFS-e')}${campoV18('Versão do Leiaute', '1.02')}
+<h3 class="panel-title">Informações da DPS</h3>${campoV18('Número', '61')}${campoV18('Série', '70000')}
+<h3 class="panel-title">Prestador/Fornecedor</h3>${campoV18('Razão Social', 'EXEMPLO SERVICOS LTDA')}${campoV18('CNPJ', '11.222.333/0001-81')}
+<h3 class="panel-title">Tomador/Adquirente</h3>${campoV18('CNPJ', '44.555.666/0001-22')}${campoV18('Nome/Razão Social', 'ACME COMERCIO LTDA')}
+<h3 class="panel-title">Serviço Prestado</h3>${campoV18('Descrição do serviço', 'Prestação de serviços')}
+<h3 class="panel-title">ISSQN</h3>${reaisV18('Valor do Serviço', '297,00')}${reaisV18('Desconto incondicionado', '21,77')}${reaisV18('Total Ajustes BC ISSQN', '0,00')}
+<h3 class="panel-title">Outros Tributos</h3>${campoV18('Situação tributária do PIS/COFINS', 'Não informado')}
+<h3 class="panel-title">Valores totais da NFS-e</h3>${reaisV18('Valor Líquido', '275,23')}`;
+
+test('lê a visualização do portal v1.8, com seções renomeadas e chave com letras', async () => {
+  const d = dadosDanfse(VISUALIZACAO_V18);
+  assert.deepEqual(camposFaltando(d), []);
+  assert.equal(d.chave, CHAVE_V18);
+  assert.equal(d.dps.numero, '61');
+  assert.equal(d.versao, '1.02');
+  assert.equal(d.situacao, '100 - NFS-e Gerada');
+  assert.equal(d.issqn.valorServico, '297,00');
+  assert.equal(d.issqn.descontoIncondicionado, '21,77');
+  assert.equal(d.valorLiquido, '275,23');
+  const html = await renderDanfseHtml(d);
+  assert.match(html, /R\$ 275,23/);
+  assert.match(html, /2612 7000 00XY Z1/);
+});
+
+test('captura a chave inteira, com ou sem letras, e nunca um pedaço', () => {
+  process.env.DATA_DIR = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'nfse-'));
+  const { accessKeyFromHref, extractAccessKey, matchingKeys } = require('../src/emitter/documents');
+  const { nfseNumberFromKey } = require('../src/utils');
+  const base = 'https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/';
+  const antiga = '35325042211222333000181000000000009326083197738985';
+  assert.equal(accessKeyFromHref(base + CHAVE_V18), CHAVE_V18);
+  assert.equal(accessKeyFromHref(base + antiga), antiga);
+  assert.equal(accessKeyFromHref(base + CHAVE_V18.slice(0, 46)), null);
+  assert.equal(accessKeyFromHref(`${base}${CHAVE_V18}9`), null);
+  assert.equal(extractAccessKey(`Chave de acesso ${CHAVE_V18} emitida`), CHAVE_V18);
+  assert.equal(nfseNumberFromKey(CHAVE_V18), '110');
+  assert.deepEqual(matchingKeys([base + CHAVE_V18, base + antiga], CHAVE_V18.slice(0, 46)), [CHAVE_V18]);
+});

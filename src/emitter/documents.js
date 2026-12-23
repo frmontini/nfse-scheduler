@@ -8,8 +8,13 @@ const { renderDanfseHtml } = require('../danfse');
 
 function extractAccessKey(text) {
   const clean = String(text || '').replace(/[.\s-]/g, ' ');
-  const candidates = clean.match(/\b\d{44,60}\b/g) || [];
-  return candidates.sort((a, b) => b.length - a.length)[0] || null;
+  return clean.match(/\b\d{7}[0-9A-Z]{43}\b/)?.[0] || null;
+}
+
+// A chave tem sempre 50 posições e, desde o portal v1.8, letras no final
+// (…700009J1C9). Aceitar um pedaço dela grava uma chave que não abre nota.
+function accessKeyFromHref(href) {
+  return String(href || '').match(/Visualizar\/Index\/(\d{7}[0-9A-Z]{43})(?![0-9A-Z])/i)?.[1] || null;
 }
 
 function extractNfseNumber(text) {
@@ -28,18 +33,32 @@ function extractNfseNumber(text) {
 async function discoverMetadata(page) {
   const body = await page.locator('body').innerText().catch(() => '');
   const hrefs = await page.locator('a[href]').evaluateAll((els) => els.map((e) => e.href)).catch(() => []);
-  const fromHref = hrefs.map((h) => {
-    const m = h.match(/Visualizar\/Index\/(\d{44,60})/i);
-    return m?.[1];
-  }).find(Boolean);
+  const fromHref = hrefs.map(accessKeyFromHref).find(Boolean);
   const accessKey = fromHref || extractAccessKey(body);
   return {
     accessKey,
     // O texto da tela nem sempre traz o número; a chave sempre traz.
-    nfseNumber: extractNfseNumber(body) || nfseNumberFromKey(accessKey),
+    nfseNumber: nfseNumberFromKey(accessKey) || extractNfseNumber(body),
     issueUrl: page.url(),
     bodyText: body
   };
+}
+
+// Notas gravadas com a chave cortada: acha a chave inteira na lista de emitidas
+// (últimos 30 dias). Só aceita se exatamente uma nota começar com o pedaço salvo.
+async function completeAccessKey(page, accessKey) {
+  const salva = String(accessKey || '');
+  if (salva.length >= 50) return salva;
+  if (salva.length < 40) throw new Error('A chave gravada está incompleta; confira a nota no portal.');
+  await page.goto(`${baseUrl()}/EmissorNacional/Notas/Emitidas`, { waitUntil: 'networkidle', timeout: 30000 });
+  const hrefs = await page.locator('a[href*="Visualizar/Index/"]').evaluateAll((els) => els.map((e) => e.href));
+  const achadas = matchingKeys(hrefs, salva);
+  if (achadas.length !== 1) throw new Error('A chave gravada está incompleta e a nota não foi localizada na lista de emitidas do portal.');
+  return achadas[0];
+}
+
+function matchingKeys(hrefs, prefixo) {
+  return [...new Set(hrefs.map(accessKeyFromHref).filter((k) => k && k.startsWith(prefixo)))];
 }
 
 async function requestAndSave(context, url, filePath, expected = null) {
@@ -96,7 +115,9 @@ async function archiveDocuments({ page, context, invoice, accessKey }) {
     // Os valores vêm da nota no portal, não do que registramos aqui: se o
     // portal arredondou ou ajustou algo, o documento tem que refletir a nota.
     const servico = numeroBr(dados.issqn?.valorServico);
-    if (servico !== null) {
+    if (dados.valorLiquido) {
+      // Portal v1.8 já informa o líquido da nota.
+    } else if (servico !== null) {
       const abatimentos = numeroBr(dados.issqn?.descontoIncondicionado) + numeroBr(dados.issqn?.deducoes);
       dados.valorLiquido = paraMoedaBr(servico - abatimentos);
     } else {
@@ -145,4 +166,4 @@ function competenciaExtenso(competence) {
   }
 }
 
-module.exports = { extractAccessKey, extractNfseNumber, discoverMetadata, archiveDocuments };
+module.exports = { extractAccessKey, accessKeyFromHref, matchingKeys, completeAccessKey, extractNfseNumber, discoverMetadata, archiveDocuments };

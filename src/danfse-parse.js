@@ -56,10 +56,23 @@ function parseNotaHtml(html) {
   return dados;
 }
 
+// O portal v1.8 (dez/2026) renomeou as seções; o nome antigo continua valendo.
+const SECOES_NOVAS = {
+  'Identificação da NFS-e': ['Informações da NFS-e'],
+  'Identificação do DPS': ['Informações da DPS'],
+  'Emitente': ['Prestador/Fornecedor'],
+  'Tomador': ['Tomador/Adquirente'],
+  'Tributação Municipal': ['ISSQN'],
+  'Tributação Federal': ['Outros Tributos'],
+  'Outras Informações': ['Informações da NFS-e']
+};
+
 const pega = (dados, secao, ...rotulos) => {
-  for (const r of rotulos) {
-    const v = dados?.[secao]?.[r];
-    if (v) return v;
+  for (const nome of [secao, ...(SECOES_NOVAS[secao] || [])]) {
+    for (const r of rotulos) {
+      const v = dados?.[nome]?.[r];
+      if (v) return v;
+    }
   }
   return '';
 };
@@ -90,7 +103,7 @@ function dadosDanfse(html) {
   return {
     chave: pega(d, 'Identificação da NFS-e', 'Chave de acesso'),
     geradaEm: pega(d, 'Identificação da NFS-e', 'Data de geração'),
-    versao: pega(d, 'Identificação da NFS-e', 'Versão'),
+    versao: pega(d, 'Identificação da NFS-e', 'Versão', 'Versão do Leiaute'),
     dps: {
       numero: pega(d, 'Identificação do DPS', 'Número'),
       serie: pega(d, 'Identificação do DPS', 'Série'),
@@ -124,7 +137,7 @@ function dadosDanfse(html) {
       municipioIncidencia: pega(d, 'Tributação Municipal', 'Município de Incidência'),
       valorServico: pega(d, 'Tributação Municipal', 'Valor do Serviço'),
       descontoIncondicionado: pega(d, 'Tributação Municipal', 'Desconto incondicionado'),
-      deducoes: pega(d, 'Tributação Municipal', 'Total Deduções/Reduções'),
+      deducoes: pega(d, 'Tributação Municipal', 'Total Deduções/Reduções', 'Total Ajustes BC ISSQN'),
       beneficio: pega(d, 'Tributação Municipal', 'Total Benefício Municipal', 'Benefício Municipal - BM'),
       baseCalculo: pega(d, 'Tributação Municipal', 'Base de Cálculo'),
       aliquota: pega(d, 'Tributação Municipal', 'Alíquota'),
@@ -135,8 +148,9 @@ function dadosDanfse(html) {
       situacaoPisCofins: pega(d, 'Tributação Federal', 'Situação tributária do PIS/COFINS'),
       retencoes: pega(d, 'Tributação Federal', 'Descrição Contribuições Sociais - Retidas')
     },
+    valorLiquido: pega(d, 'Valores totais da NFS-e', 'Valor Líquido'),
     complementares: pega(d, 'Informações Complementares', 'Informações complementares'),
-    situacao: pega(d, 'Outras Informações', 'Situação da NFS-e'),
+    situacao: pega(d, 'Outras Informações', 'Situação da NFS-e', 'Situação'),
     ambiente: pega(d, 'Outras Informações', 'Ambiente Gerador'),
     aplicacao: pega(d, 'Outras Informações', 'Versão da Aplicação'),
     secoes: d

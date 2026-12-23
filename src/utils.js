@@ -177,7 +177,8 @@ function searchTermFor(name) {
 // Cód.Mun.(7) + Amb.(1) + Tipo Insc.(1) + Inscrição(14) + Nº NFS-e(13) + AAMM(4) + Cód.Num.(9) + DV(1)
 // O portal não mostra o número na visualização, mas ele está aqui.
 function nfseNumberFromKey(chave) {
-  const d = digits(chave);
+  // Desde o portal v1.8 (dez/2026) o código numérico e o DV podem ter letras.
+  const d = String(chave || '').replace(/[^0-9a-z]/gi, '');
   if (d.length !== 50) return null;
   const numero = Number(d.slice(23, 36));
   return Number.isFinite(numero) && numero > 0 ? String(numero) : null;

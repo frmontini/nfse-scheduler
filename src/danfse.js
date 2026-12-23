@@ -23,7 +23,7 @@ const ou = (valor) => (String(valor ?? '').trim() ? esc(valor) : '-');
 const dinheiro = (valor) => (String(valor ?? '').trim() ? `R$ ${esc(valor)}` : '-');
 
 function agrupaChave(chave) {
-  return String(chave || '').replace(/(\d{4})(?=\d)/g, '$1 ').trim();
+  return String(chave || '').replace(/(.{4})(?=.)/g, '$1 ').trim();
 }
 
 function campo(rotulo, valor, { largura = 1 } = {}) {

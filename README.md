@@ -396,6 +396,8 @@ Placeholders disponíveis:
 - `{EMAIL}` (e-mail do destinatário)
 - `{DATA}` (data/hora do envio, no timezone do agendamento)
 
+Antes de enviar, o sistema confere chave completa (50 posições), número e valor maior que zero; se algo faltar, o e-mail não sai e vem o alerta de falha. Para corrigir um PDF que já foi para o cliente: *Histórico → Gerar DANFSe*, confira o documento e use **Errata**.
+
 Se a emissão funcionar e o e-mail falhar, o retry mexe **somente no e-mail**. Nunca cria outra NFS-e.
 
 ## Provedor de e-mail: SMTP ou Brevo
